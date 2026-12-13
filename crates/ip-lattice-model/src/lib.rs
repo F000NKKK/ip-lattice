@@ -1,0 +1,13 @@
+//! Canonical IP address, network and prefix types.
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod address;
+mod ipv4;
+mod ipv6;
+mod prefix;
+
+pub use address::{IpAddress, Network};
+pub use ipv4::{Ipv4Address, Ipv4Network};
+pub use ipv6::{Ipv6Address, Ipv6Network};
+pub use prefix::{Ipv4PrefixLength, Ipv6PrefixLength};

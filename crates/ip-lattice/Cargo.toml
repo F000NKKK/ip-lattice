@@ -1,0 +1,13 @@
+[package]
+name = "ip-lattice"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Typed Internet-layer networking for Lattice."
+
+[dependencies]
+ip-lattice-model.workspace = true
+ip-lattice-ipv4.workspace = true
+ip-lattice-ipv6.workspace = true
