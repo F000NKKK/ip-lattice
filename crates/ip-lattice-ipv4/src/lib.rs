@@ -79,12 +79,22 @@ impl<'a> Ipv4PacketRef<'a> {
 
     /// Source IPv4 address.
     pub fn source(&self) -> Ipv4Address {
-        Ipv4Address::new(self.bytes[12], self.bytes[13], self.bytes[14], self.bytes[15])
+        Ipv4Address::new(
+            self.bytes[12],
+            self.bytes[13],
+            self.bytes[14],
+            self.bytes[15],
+        )
     }
 
     /// Destination IPv4 address.
     pub fn destination(&self) -> Ipv4Address {
-        Ipv4Address::new(self.bytes[16], self.bytes[17], self.bytes[18], self.bytes[19])
+        Ipv4Address::new(
+            self.bytes[16],
+            self.bytes[17],
+            self.bytes[18],
+            self.bytes[19],
+        )
     }
 
     /// IP protocol number.
