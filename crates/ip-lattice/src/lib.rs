@@ -115,8 +115,14 @@ mod tests {
         assert_eq!(packet.bytes().len(), 24);
         assert_eq!(packet.payload().as_ptr(), v4[20..].as_ptr());
         assert_eq!(packet.payload().len(), 4);
-        assert_eq!(packet.source(), model::Ipv4Address::new(192, 0, 2, 1).into());
-        assert_eq!(packet.destination(), model::Ipv4Address::new(192, 0, 2, 2).into());
+        assert_eq!(
+            packet.source(),
+            model::IpAddress::from(model::Ipv4Address::new(192, 0, 2, 1))
+        );
+        assert_eq!(
+            packet.destination(),
+            model::IpAddress::from(model::Ipv4Address::new(192, 0, 2, 2))
+        );
 
         let mut v6 = [0u8; 48];
         v6[0] = 0x60;
@@ -129,8 +135,14 @@ mod tests {
         assert_eq!(packet.bytes().len(), 44);
         assert_eq!(packet.payload().as_ptr(), v6[40..].as_ptr());
         assert_eq!(packet.payload().len(), 4);
-        assert_eq!(packet.source(), model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 1]).into());
-        assert_eq!(packet.destination(), model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 2]).into());
+        assert_eq!(
+            packet.source(),
+            model::IpAddress::from(model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 1]))
+        );
+        assert_eq!(
+            packet.destination(),
+            model::IpAddress::from(model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 2]))
+        );
     }
 
     #[test]
