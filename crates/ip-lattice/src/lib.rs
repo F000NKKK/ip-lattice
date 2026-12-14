@@ -4,3 +4,149 @@
 pub use ip_lattice_ipv4 as ipv4;
 pub use ip_lattice_ipv6 as ipv6;
 pub use ip_lattice_model as model;
+
+/// Structural errors from version-independent IP packet parsing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketError {
+    /// No version byte was available.
+    Empty,
+    /// The version nibble is neither IPv4 nor IPv6.
+    UnsupportedVersion(u8),
+    /// IPv4 structural validation failed.
+    V4(ipv4::PacketError),
+    /// IPv6 structural validation failed.
+    V6(ipv6::PacketError),
+}
+
+impl core::fmt::Display for PacketError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Empty => f.write_str("empty IP packet"),
+            Self::UnsupportedVersion(version) => write!(f, "unsupported IP version {version}"),
+            Self::V4(error) => core::fmt::Display::fmt(error, f),
+            Self::V6(error) => core::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for PacketError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::V4(error) => Some(error),
+            Self::V6(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// A structurally validated IP packet borrowing its original buffer.
+///
+/// Dispatches to the family-specific parser without allocating, copying
+/// packet bytes or requiring a caller to inspect the version separately.
+#[derive(Debug)]
+pub enum IpPacketRef<'a> {
+    /// IPv4 packet.
+    V4(ipv4::Ipv4PacketRef<'a>),
+    /// IPv6 packet.
+    V6(ipv6::Ipv6PacketRef<'a>),
+}
+
+impl<'a> IpPacketRef<'a> {
+    /// Validates the version and the corresponding packet length fields.
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, PacketError> {
+        match bytes.first().ok_or(PacketError::Empty)? >> 4 {
+            4 => ipv4::Ipv4PacketRef::parse(bytes)
+                .map(Self::V4)
+                .map_err(PacketError::V4),
+            6 => ipv6::Ipv6PacketRef::parse(bytes)
+                .map(Self::V6)
+                .map_err(PacketError::V6),
+            version => Err(PacketError::UnsupportedVersion(version)),
+        }
+    }
+
+    /// The validated packet, excluding trailing padding.
+    pub fn bytes(&self) -> &'a [u8] {
+        match self {
+            Self::V4(packet) => packet.bytes(),
+            Self::V6(packet) => packet.bytes(),
+        }
+    }
+
+    /// The base IP payload. IPv6 extension headers are not removed;
+    /// fragmented IPv4 payloads are not reassembled.
+    pub fn payload(&self) -> &'a [u8] {
+        match self {
+            Self::V4(packet) => packet.payload(),
+            Self::V6(packet) => packet.payload(),
+        }
+    }
+
+    /// Source address in the canonical IP model.
+    pub fn source(&self) -> model::IpAddress {
+        match self {
+            Self::V4(packet) => packet.source().into(),
+            Self::V6(packet) => packet.source().into(),
+        }
+    }
+
+    /// Destination address in the canonical IP model.
+    pub fn destination(&self) -> model::IpAddress {
+        match self {
+            Self::V4(packet) => packet.destination().into(),
+            Self::V6(packet) => packet.destination().into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_families_borrow_original_storage_and_exclude_padding() {
+        let mut v4 = [0u8; 32];
+        v4[0] = 0x45;
+        v4[3] = 24;
+        v4[12..16].copy_from_slice(&[192, 0, 2, 1]);
+        v4[16..20].copy_from_slice(&[192, 0, 2, 2]);
+        let packet = IpPacketRef::parse(&v4).unwrap();
+        assert_eq!(packet.bytes().as_ptr(), v4.as_ptr());
+        assert_eq!(packet.bytes().len(), 24);
+        assert_eq!(packet.payload().as_ptr(), v4[20..].as_ptr());
+        assert_eq!(packet.payload().len(), 4);
+        assert_eq!(packet.source(), model::Ipv4Address::new(192, 0, 2, 1).into());
+        assert_eq!(packet.destination(), model::Ipv4Address::new(192, 0, 2, 2).into());
+
+        let mut v6 = [0u8; 48];
+        v6[0] = 0x60;
+        v6[5] = 4;
+        v6[6] = 17;
+        v6[23] = 1;
+        v6[39] = 2;
+        let packet = IpPacketRef::parse(&v6).unwrap();
+        assert_eq!(packet.bytes().as_ptr(), v6.as_ptr());
+        assert_eq!(packet.bytes().len(), 44);
+        assert_eq!(packet.payload().as_ptr(), v6[40..].as_ptr());
+        assert_eq!(packet.payload().len(), 4);
+        assert_eq!(packet.source(), model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 1]).into());
+        assert_eq!(packet.destination(), model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 2]).into());
+    }
+
+    #[test]
+    fn dispatch_preserves_family_specific_errors() {
+        assert!(matches!(IpPacketRef::parse(&[]), Err(PacketError::Empty)));
+        assert!(matches!(
+            IpPacketRef::parse(&[0x50]),
+            Err(PacketError::UnsupportedVersion(5))
+        ));
+        assert!(matches!(
+            IpPacketRef::parse(&[0x45]),
+            Err(PacketError::V4(ipv4::PacketError::Truncated))
+        ));
+        assert!(matches!(
+            IpPacketRef::parse(&[0x60]),
+            Err(PacketError::V6(ipv6::PacketError::Truncated))
+        ));
+    }
+}
