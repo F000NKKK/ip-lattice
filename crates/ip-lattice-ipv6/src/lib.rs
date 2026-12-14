@@ -30,7 +30,49 @@ impl core::fmt::Display for PacketError {
 
 impl std::error::Error for PacketError {}
 
-/// Borrowed IPv6 packet; extension headers remain in its payload.
+/// Failure to locate an upper-layer payload in an IPv6 packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtensionError {
+    /// An extension header exceeds the validated IP payload.
+    Truncated,
+    /// A Fragment header is present; this decoder does not reassemble.
+    Fragmented,
+    /// Hop-by-Hop Options appeared after another extension header.
+    MisplacedHopByHop,
+}
+
+impl core::fmt::Display for ExtensionError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Truncated => "truncated IPv6 extension header",
+            Self::Fragmented => "IPv6 fragment header requires separate handling",
+            Self::MisplacedHopByHop => "misplaced IPv6 Hop-by-Hop Options header",
+        })
+    }
+}
+
+impl std::error::Error for ExtensionError {}
+
+/// Upper-layer protocol and borrowed bytes after supported IPv6 extensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpperLayerRef<'a> {
+    protocol: u8,
+    payload: &'a [u8],
+}
+
+impl<'a> UpperLayerRef<'a> {
+    /// Next-header number after the supported extensions.
+    pub fn protocol(&self) -> u8 {
+        self.protocol
+    }
+
+    /// Remaining bytes in the original packet. Empty for No Next Header.
+    pub fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+}
+
+/// Borrowed IPv6 packet; extension headers remain in its base payload.
 #[derive(Debug)]
 pub struct Ipv6PacketRef<'a> {
     bytes: &'a [u8],
@@ -76,6 +118,48 @@ impl<'a> Ipv6PacketRef<'a> {
         self.bytes[6]
     }
 
+    /// Locates the upper-layer header without allocating or copying.
+    ///
+    /// Traverses Hop-by-Hop Options (0), Routing (43) and Destination
+    /// Options (60) using their eight-octet length units. Options and
+    /// routing semantics are not interpreted. Fragment headers (including
+    /// atomic fragments) are rejected; AH, ESP and other unhandled headers
+    /// are returned as terminal protocol numbers, not decrypted or skipped.
+    /// No Next Header (59) yields an empty payload.
+    pub fn upper_layer(&self) -> Result<UpperLayerRef<'a>, ExtensionError> {
+        let mut protocol = self.next_header();
+        let mut payload = self.payload();
+        let mut first = true;
+
+        loop {
+            match protocol {
+                0 | 43 | 60 => {
+                    if protocol == 0 && !first {
+                        return Err(ExtensionError::MisplacedHopByHop);
+                    }
+                    let prefix = payload.get(..2).ok_or(ExtensionError::Truncated)?;
+                    let len = (usize::from(prefix[1]) + 1) * 8;
+                    protocol = prefix[0];
+                    payload = payload.get(len..).ok_or(ExtensionError::Truncated)?;
+                    first = false;
+                }
+                44 => {
+                    if payload.len() < 8 {
+                        return Err(ExtensionError::Truncated);
+                    }
+                    return Err(ExtensionError::Fragmented);
+                }
+                59 => {
+                    return Ok(UpperLayerRef {
+                        protocol,
+                        payload: &payload[..0],
+                    });
+                }
+                _ => return Ok(UpperLayerRef { protocol, payload }),
+            }
+        }
+    }
+
     /// Hop limit.
     pub fn hop_limit(&self) -> u8 {
         self.bytes[7]
@@ -114,6 +198,68 @@ mod tests {
         assert_eq!(packet.payload().as_ptr(), bytes[40..].as_ptr());
         assert_eq!(packet.next_header(), 17);
         assert_eq!(packet.hop_limit(), 64);
+    }
+
+    #[test]
+    fn traverses_extensions_without_copying() {
+        let mut bytes = [0; 80];
+        bytes[0] = 0x60;
+        bytes[5] = 36;
+        bytes[6] = 0;
+        bytes[40] = 43;
+        bytes[48] = 60;
+        bytes[49] = 1;
+        bytes[64] = 17;
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        let upper = packet.upper_layer().unwrap();
+        assert_eq!(upper.protocol(), 17);
+        assert_eq!(upper.payload().len(), 4);
+        assert_eq!(upper.payload().as_ptr(), bytes[72..].as_ptr());
+    }
+
+    #[test]
+    fn rejects_truncated_misplaced_and_fragment_headers() {
+        let mut bytes = [0; 56];
+        bytes[0] = 0x60;
+        bytes[5] = 8;
+        bytes[6] = 60;
+        bytes[40] = 17;
+        bytes[41] = 1;
+        assert_eq!(
+            Ipv6PacketRef::parse(&bytes).unwrap().upper_layer(),
+            Err(ExtensionError::Truncated)
+        );
+
+        bytes[41] = 0;
+        bytes[40] = 0;
+        assert_eq!(
+            Ipv6PacketRef::parse(&bytes).unwrap().upper_layer(),
+            Err(ExtensionError::MisplacedHopByHop)
+        );
+
+        bytes[6] = 44;
+        assert_eq!(
+            Ipv6PacketRef::parse(&bytes).unwrap().upper_layer(),
+            Err(ExtensionError::Fragmented)
+        );
+        bytes[5] = 7;
+        assert_eq!(
+            Ipv6PacketRef::parse(&bytes).unwrap().upper_layer(),
+            Err(ExtensionError::Truncated)
+        );
+    }
+
+    #[test]
+    fn leaves_opaque_protocols_and_no_next_header_distinct() {
+        let mut bytes = [0; 48];
+        bytes[0] = 0x60;
+        bytes[5] = 8;
+        for protocol in [50, 51, 59] {
+            bytes[6] = protocol;
+            let upper = Ipv6PacketRef::parse(&bytes).unwrap().upper_layer().unwrap();
+            assert_eq!(upper.protocol(), protocol);
+            assert_eq!(upper.payload().len(), if protocol == 59 { 0 } else { 8 });
+        }
     }
 
     #[test]
