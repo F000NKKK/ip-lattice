@@ -7,6 +7,13 @@ license.workspace = true
 repository.workspace = true
 description = "Typed Internet-layer networking for Lattice."
 
+# This library is platform-independent; these selectors compose with the SDK.
+[features]
+default = []
+linux = []
+windows = []
+macos = []
+
 [dependencies]
 ip-lattice-model.workspace = true
 ip-lattice-ipv4.workspace = true
