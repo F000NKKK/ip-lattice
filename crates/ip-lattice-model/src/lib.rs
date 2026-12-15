@@ -3,6 +3,7 @@
 #![warn(missing_docs)]
 
 mod address;
+pub mod checksum;
 mod ipv4;
 mod ipv6;
 mod prefix;

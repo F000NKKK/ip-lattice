@@ -99,6 +99,32 @@ impl<'a> IpPacketRef<'a> {
     }
 }
 
+/// IP packet retaining any original byte storage owner.
+///
+/// This is a structural envelope; checksum validation and reassembly
+/// remain separate. No allocation or byte copy is needed.
+pub struct IpPacket<B>(B);
+
+impl<B: AsRef<[u8]>> IpPacket<B> {
+    /// Validates the packet, returning the original owner on failure.
+    pub fn from_owner(owner: B) -> Result<Self, (PacketError, B)> {
+        match IpPacketRef::parse(owner.as_ref()) {
+            Ok(_) => Ok(Self(owner)),
+            Err(error) => Err((error, owner)),
+        }
+    }
+
+    /// Borrows the current packet range, excluding any link padding.
+    pub fn view(&self) -> Result<IpPacketRef<'_>, PacketError> {
+        IpPacketRef::parse(self.0.as_ref())
+    }
+
+    /// Returns the original storage owner, including its original range.
+    pub fn into_owner(self) -> B {
+        self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +169,31 @@ mod tests {
             packet.destination(),
             model::IpAddress::from(model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 2]))
         );
+    }
+
+    #[test]
+    fn independent_owner_survives_validation_and_padding() {
+        let mut bytes = vec![0; 32].into_boxed_slice();
+        bytes[0] = 0x45;
+        bytes[3] = 24;
+        let address = bytes.as_ptr();
+        let packet = IpPacket::from_owner(bytes).unwrap();
+        let view = packet.view().unwrap();
+        assert_eq!(view.bytes().as_ptr(), address);
+        assert_eq!(view.bytes().len(), 24);
+        assert_eq!(view.payload().as_ptr(), address.wrapping_add(20));
+        let bytes = packet.into_owner();
+        assert_eq!(bytes.as_ptr(), address);
+        assert_eq!(bytes.len(), 32);
+
+        let invalid = vec![0x60; 5].into_boxed_slice();
+        let address = invalid.as_ptr();
+        let Err((PacketError::V6(ipv6::PacketError::Truncated), owner)) =
+            IpPacket::from_owner(invalid)
+        else {
+            panic!("validation must return the original owner");
+        };
+        assert_eq!(owner.as_ptr(), address);
     }
 
     #[test]

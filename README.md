@@ -29,7 +29,8 @@ Canonical IPv4/IPv6 address and network types and independent borrowed packet co
 | IPv6 extensions | Bounded traversal of supported extension headers |
 | Ownership | Payload slices borrow the original allocation |
 
-Checksum verification, fragment reassembly, ICMP and native packet providers are not implemented. Fragmented IPv6 transport decoding is rejected; opaque upper-layer protocols remain opaque.
+Shared Internet checksum primitives are available in `model::checksum`;
+automatic checksum verification, fragment reassembly, ICMP and native packet providers are not implemented. Fragmented IPv6 transport decoding is rejected; opaque upper-layer protocols remain opaque.
 
 ## 🧩 Architecture
 
@@ -38,6 +39,8 @@ Shared IP model, independent IPv4 and IPv6 codecs and a thin facade. No runtime 
 ## 🎓 Usage
 
 `ip_lattice::IpPacketRef::parse(&bytes)` returns a borrowed packet with source, destination and payload accessors.
+`IpPacket::from_owner(owner)` retains arbitrary packet storage, provides the
+same borrowed view and returns the original owner even on validation failure.
 
 ## 🛠️ Development
 
