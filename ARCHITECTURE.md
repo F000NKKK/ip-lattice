@@ -154,3 +154,21 @@ published crate versions remain available for users pinned to older releases.
 This policy supersedes the earlier compatibility-re-export plan. The
 net-lattice-ip notice identifies a crate scheduled for retirement, not a
 promise of a permanent shim.
+
+## Executable IP workspace boundaries
+
+The four-crate IP workspace is checked by [scripts/check_architecture.py](scripts/check_architecture.py).
+Model has no dependencies; IPv4 and IPv6 are sibling codecs that depend only
+on Model. The facade uses all three. No external, native, target-specific,
+build or development dependency is currently permitted without review.
+Platform selectors are empty composition features, and default is empty.
+The checker validates declared edges, internal package identity and feature
+contracts; it does not prove packet correctness or memory ownership.
+
+The independent architecture CI job uses Rust 1.100, the workspace MSRV.
+Run from the root with Python 3 and Cargo:
+
+```sh
+python3 scripts/check_architecture.py --self-test
+python3 scripts/check_architecture.py
+```
