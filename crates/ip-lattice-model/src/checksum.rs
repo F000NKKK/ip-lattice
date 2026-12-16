@@ -8,13 +8,15 @@
 /// with zero), to the unfolded one's-complement accumulator `initial`.
 ///
 /// Summing 32-bit words and folding later is equivalent to summing 16-bit
-/// words, because 2^16 is congruent to 1 modulo 2^16 - 1. The accumulator
-/// cannot wrap for any slice shorter than 2^34 bytes.
+/// words, because 2^16 is congruent to 1 modulo 2^16 - 1. End-around
+/// carry preserves the folded result even if the 64-bit accumulator overflows,
+/// including when `initial` is close to `u64::MAX`.
 pub fn sum_words(data: &[u8], initial: u64) -> u64 {
     let mut acc = initial;
     let (quads, remainder) = data.as_chunks::<4>();
     for quad in quads {
-        acc = acc.wrapping_add(u64::from(u32::from_be_bytes(*quad)));
+        let (sum, carry) = acc.overflowing_add(u64::from(u32::from_be_bytes(*quad)));
+        acc = sum + u64::from(carry);
     }
     let tail = match *remainder {
         [a, b, c] => u64::from(u16::from_be_bytes([a, b])) + u64::from(u16::from_be_bytes([c, 0])),
@@ -22,7 +24,8 @@ pub fn sum_words(data: &[u8], initial: u64) -> u64 {
         [a] => u64::from(u16::from_be_bytes([a, 0])),
         _ => 0,
     };
-    acc.wrapping_add(tail)
+    let (sum, carry) = acc.overflowing_add(tail);
+    sum + u64::from(carry)
 }
 
 /// Folds an accumulator from [`sum_words`] into a 16-bit one's-complement
@@ -44,6 +47,32 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn end_around_carry_preserves_checksum_for_large_initial_sums() {
+        assert_eq!(checksum(&[0, 1], u64::MAX), 0xfffe);
+        assert_eq!(checksum(&[0, 0, 0, 1], u64::MAX), 0xfffe);
+        assert_eq!(checksum(&[0xff; 7], u64::MAX), 0x00ff);
+
+        let data = [0xff, 0xfe, 0xff, 0xfd, 0x12, 0x34, 0x56, 0x78];
+        for initial in [0, 1, u64::MAX - 0xffff, u64::MAX - 1, u64::MAX] {
+            for length in 0..=data.len() {
+                let bytes = &data[..length];
+                // Independent 16-bit fold after every word; never overflows.
+                let mut reference = fold(initial);
+                for word in bytes.chunks(2) {
+                    let value = u16::from_be_bytes([word[0], *word.get(1).unwrap_or(&0)]);
+                    let sum = u32::from(reference) + u32::from(value);
+                    reference = ((sum & 0xffff) + (sum >> 16)) as u16;
+                }
+                assert_eq!(checksum(bytes, initial), !reference);
+                for boundary in (0..=length).step_by(2) {
+                    let partial = sum_words(&bytes[..boundary], initial);
+                    assert_eq!(checksum(&bytes[boundary..], partial), !reference);
+                }
+            }
+        }
+    }
 
     #[test]
     fn known_ipv4_header_and_even_segment_boundaries() {
