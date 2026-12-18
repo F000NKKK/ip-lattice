@@ -3,7 +3,7 @@
 pub mod ndp;
 
 use ip_lattice_model::Ipv6Address;
-use ip_lattice_model::checksum::{checksum, sum_words};
+use ip_lattice_model::checksum::{checksum, replace_word, sum_words};
 
 /// Computes the ICMPv6 checksum with explicit effective pseudo-header addresses.
 /// Returns None if the message length cannot be represented in the pseudo-header.
@@ -217,6 +217,29 @@ impl<'a> MessageMut<'a> {
     pub fn echo_data_mut(&mut self) -> Option<&mut [u8]> {
         self.view().echo()?;
         Some(&mut self.bytes[8..])
+    }
+
+    /// Converts a valid Echo Request into an Echo Reply in the same buffer.
+    ///
+    /// Uses the request's effective IPv6 addresses to validate its checksum.
+    /// The reply checksum is valid with the same two addresses swapped.
+    /// If selecting a different reply source (e.g. for a multicast request),
+    /// use [`encode_echo`] with the chosen addresses instead.
+    /// Returns false without editing on a malformed or non-request message.
+    /// The caller is responsible for constructing the enclosing IP header.
+    pub fn reply_to_echo(&mut self, source: Ipv6Address, destination: Ipv6Address) -> bool {
+        let request = self.view();
+        if request.message_type() != 128
+            || request.echo().is_none()
+            || !request.verify_checksum(source, destination)
+        {
+            return false;
+        }
+        let old = u16::from_be_bytes([self.bytes[2], self.bytes[3]]);
+        let reply = replace_word(old, 0x8000, 0x8100);
+        self.bytes[0] = 129;
+        self.bytes[2..4].copy_from_slice(&reply.to_be_bytes());
+        true
     }
 
     /// Recomputes the checksum after editing the message.

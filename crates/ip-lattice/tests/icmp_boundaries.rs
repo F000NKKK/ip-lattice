@@ -82,3 +82,84 @@ fn mtu_error_encoders_do_not_modify_short_buffers() {
         assert_eq!(bytes, original);
     }
 }
+
+#[test]
+fn echo_reply_matches_fresh_encoding_in_the_same_buffer() {
+    let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+    let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+    for len in [8, 9, 64, 129, 1514, 9015] {
+        for (byte, id, seq) in [(0, 0, 0), (0, u16::MAX, 0), (0xbb, 17, 91)] {
+            let mut original = vec![byte; len];
+            let mut expected = original.clone();
+            assert!(ipv4::icmp::encode_echo(&mut original, false, id, seq));
+            assert!(ipv4::icmp::encode_echo(&mut expected, true, id, seq));
+            let original_ptr = original.as_ptr();
+            let mut message = ipv4::icmp::MessageMut::parse(&mut original).unwrap();
+            assert!(message.reply_to_echo());
+            assert!(!message.reply_to_echo());
+            assert_eq!(message.view().bytes().as_ptr(), original_ptr);
+            assert!(message.view().verify_checksum());
+            assert_eq!(original, expected);
+
+            assert!(ipv6::icmp::encode_echo(
+                &mut original,
+                false,
+                id,
+                seq,
+                source,
+                destination
+            ));
+            assert!(ipv6::icmp::encode_echo(
+                &mut expected,
+                true,
+                id,
+                seq,
+                destination,
+                source
+            ));
+            let mut message = ipv6::icmp::MessageMut::parse(&mut original).unwrap();
+            assert!(message.reply_to_echo(source, destination));
+            assert!(!message.reply_to_echo(destination, source));
+            assert_eq!(message.view().bytes().as_ptr(), original_ptr);
+            assert!(message.view().verify_checksum(destination, source));
+            assert_eq!(original, expected);
+        }
+    }
+}
+
+#[test]
+fn echo_reply_rejects_bad_requests_without_editing() {
+    let a = Ipv6Address::new([0; 8]);
+    let b = Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 1]);
+    for (length, offset, change) in [(7, 0, 0), (9, 8, 1), (9, 1, 1), (9, 0, 1)] {
+        let mut bytes = [0; 9];
+        ipv4::icmp::encode_echo(&mut bytes, false, 1, 2);
+        bytes[offset] ^= change;
+        let before = bytes;
+        assert!(
+            !ipv4::icmp::MessageMut::parse(&mut bytes[..length])
+                .unwrap()
+                .reply_to_echo()
+        );
+        assert_eq!(bytes, before);
+
+        ipv6::icmp::encode_echo(&mut bytes, false, 1, 2, a, b);
+        bytes[offset] ^= change;
+        let before = bytes;
+        assert!(
+            !ipv6::icmp::MessageMut::parse(&mut bytes[..length])
+                .unwrap()
+                .reply_to_echo(a, b)
+        );
+        assert_eq!(bytes, before);
+    }
+    let mut bytes = [0; 8];
+    ipv6::icmp::encode_echo(&mut bytes, false, 1, 2, a, b);
+    let before = bytes;
+    assert!(
+        !ipv6::icmp::MessageMut::parse(&mut bytes)
+            .unwrap()
+            .reply_to_echo(a, a)
+    );
+    assert_eq!(bytes, before);
+}

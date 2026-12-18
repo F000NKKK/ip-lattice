@@ -224,19 +224,31 @@ pub struct RouterAdvertisement {
 /// Fixed fields for encoding a Neighbor Discovery message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageFields {
+    /// Asks routers to send their advertisements.
     RouterSolicitation,
+    /// Advertises router parameters and associated options.
     RouterAdvertisement(RouterAdvertisement),
+    /// Asks about a target or checks whether its address is already in use.
     NeighborSolicitation {
+        /// Address being resolved or checked.
         target: ip_lattice_model::Ipv6Address,
     },
+    /// Announces a neighbor's address and flags.
     NeighborAdvertisement {
+        /// Address being advertised.
         target: ip_lattice_model::Ipv6Address,
+        /// Indicates that the sender is a router.
         router: bool,
+        /// Indicates that this is a response to a solicitation.
         solicited: bool,
+        /// Allows the advertised link-layer address to replace a cached one.
         override_flag: bool,
     },
+    /// Informs a host of a better first hop for a destination.
     Redirect {
+        /// Address of the better first hop or the on-link destination.
         target: ip_lattice_model::Ipv6Address,
+        /// Destination address from the packet that prompted the redirect.
         destination: ip_lattice_model::Ipv6Address,
     },
 }
@@ -285,13 +297,16 @@ pub fn encode_message(
                 | (u8::from(override_flag) << 5);
             header[8..24].copy_from_slice(&std::net::Ipv6Addr::from(target).octets());
         }
-        MessageFields::Redirect { target, destination } => {
+        MessageFields::Redirect {
+            target,
+            destination,
+        } => {
             header[8..24].copy_from_slice(&std::net::Ipv6Addr::from(target).octets());
             header[24..40].copy_from_slice(&std::net::Ipv6Addr::from(destination).octets());
         }
     }
-    let value = super::message_checksum(bytes, source, destination)
-        .expect("validated message length");
+    let value =
+        super::message_checksum(bytes, source, destination).expect("validated message length");
     bytes[2..4].copy_from_slice(&value.to_be_bytes());
     true
 }

@@ -89,6 +89,11 @@ fn borrowed_ip_icmp_inside_frame_preserves_storage_and_padding() {
         if version == 4 {
             let mut ip = ipv4::Ipv4PacketMut::encode(region, 108, v4, v4, 1, 64).unwrap();
             assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
+            assert!(
+                ipv4::icmp::MessageMut::parse(ip.payload_mut())
+                    .unwrap()
+                    .reply_to_echo()
+            );
             ip.set_ttl_incremental(63);
             assert!(ip.view().verify_header_checksum());
             let message = ip.view().icmp().unwrap();
@@ -105,6 +110,11 @@ fn borrowed_ip_icmp_inside_frame_preserves_storage_and_padding() {
                 v6,
                 v6
             ));
+            assert!(
+                ipv6::icmp::MessageMut::parse(ip.payload_mut())
+                    .unwrap()
+                    .reply_to_echo(v6, v6)
+            );
             ip.set_hop_limit(63);
             let message = ip.view().icmp().unwrap().unwrap();
             assert!(message.verify_checksum(v6, v6));

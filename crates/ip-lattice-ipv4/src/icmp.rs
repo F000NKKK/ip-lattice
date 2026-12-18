@@ -1,6 +1,6 @@
 //! Borrowed ICMPv4 common header and echo message codec.
 
-use ip_lattice_model::checksum::checksum;
+use ip_lattice_model::checksum::{checksum, replace_word};
 
 /// Structurally validated common ICMPv4 header.
 #[derive(Debug, Clone, Copy)]
@@ -168,6 +168,29 @@ impl<'a> MessageMut<'a> {
     pub fn echo_data_mut(&mut self) -> Option<&mut [u8]> {
         self.view().echo()?;
         Some(&mut self.bytes[8..])
+    }
+
+    /// Converts a valid Echo Request into an Echo Reply in the same buffer.
+    ///
+    /// Checks the original checksum once, then updates it without a second
+    /// checksum pass. The identifier, sequence, and payload stay unchanged.
+    /// Returns false without editing on a malformed or non-request message.
+    /// The caller is responsible for constructing the enclosing IP header.
+    pub fn reply_to_echo(&mut self) -> bool {
+        let request = self.view();
+        if request.message_type() != 8 || request.echo().is_none() || !request.verify_checksum() {
+            return false;
+        }
+        let old = u16::from_be_bytes([self.bytes[2], self.bytes[3]]);
+        let mut reply = replace_word(old, 0x0800, 0);
+        // RFC 1624 assumes at least one nonzero word remains. A type-zero
+        // reply can have an entirely zero body, which complements to 0xffff.
+        if reply == 0 && self.bytes[4..].iter().all(|&byte| byte == 0) {
+            reply = u16::MAX;
+        }
+        self.bytes[0] = 0;
+        self.bytes[2..4].copy_from_slice(&reply.to_be_bytes());
+        true
     }
 
     /// Recomputes the checksum after editing the message.
