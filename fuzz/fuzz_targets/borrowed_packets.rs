@@ -8,6 +8,60 @@ mod packet_contract;
 fuzz_target!(|input: &[u8]| {
     packet_contract::check_packets(input);
 
+    // Every successful option must borrow the next contiguous wire region.
+    use ip_lattice::ipv6::icmp::ndp;
+    let mut offset = 0;
+    let mut options = ndp::Options::new(input);
+    while let Some(option) = options.next() {
+        match option {
+            Ok(option) => {
+                let bytes = option.bytes();
+                assert_eq!(bytes.as_ptr(), input[offset..].as_ptr());
+                assert_eq!(bytes.len(), usize::from(bytes[1]) * 8);
+                assert!(bytes.len() >= 8);
+                assert_eq!(option.data(), &bytes[2..]);
+                let _ = option.link_layer_address();
+                let _ = option.mtu();
+                let _ = option.prefix_information();
+                let _ = option.redirected_packet();
+                offset += bytes.len();
+            }
+            Err(_) => {
+                assert!(options.next().is_none());
+                break;
+            }
+        }
+    }
+    assert!(options.next().is_none());
+
+    // Valid fixed headers and checksums let arbitrary option bytes reach
+    // envelope validation instead of being rejected at the checksum gate.
+    let address = ip_lattice::model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+    for (fields, header_len) in [
+        (ndp::MessageFields::RouterSolicitation, 8),
+        (ndp::MessageFields::NeighborSolicitation { target: address }, 24),
+        (ndp::MessageFields::Redirect { target: address, destination: address }, 40),
+    ] {
+        let tail = &input[..input.len().min(4096)];
+        let mut bytes = vec![0; header_len + tail.len()];
+        bytes[header_len..].copy_from_slice(tail);
+        assert!(ndp::encode_message(&mut bytes, fields, address, address));
+        let message = ndp::MessageRef::parse(&bytes).unwrap();
+        assert_eq!(&message.bytes()[header_len..], tail);
+        let expected = ndp::Options::new(tail)
+            .try_for_each(|option| option.map(|_| ()))
+            .map_err(ndp::ValidationError::Options);
+        assert_eq!(message.validate_envelope(address, address, 255, false), expected);
+        assert_eq!(
+            message.validate_envelope(address, address, 254, false),
+            Err(ndp::ValidationError::HopLimit)
+        );
+        assert_eq!(
+            message.validate_envelope(address, address, 255, true),
+            Err(ndp::ValidationError::Fragmented)
+        );
+    }
+
     // Exercise valid checksums and in-place Echo Request -> Reply conversion,
     // including odd lengths and arbitrary payload contents.
     if input.len() >= 8 {
