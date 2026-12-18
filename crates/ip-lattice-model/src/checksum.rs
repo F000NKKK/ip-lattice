@@ -26,10 +26,12 @@ pub fn sum_words(data: &[u8], initial: u64) -> u64 {
         let (sum, carry) = acc.overflowing_add(partial);
         acc = sum + u64::from(carry);
     }
-    for quad in quads {
-        let (sum, carry) = acc.overflowing_add(u64::from(u32::from_be_bytes(*quad)));
-        acc = sum + u64::from(carry);
-    }
+    let partial: u64 = quads
+        .iter()
+        .map(|word| u64::from(u32::from_be_bytes(*word)))
+        .sum();
+    let (sum, carry) = acc.overflowing_add(partial);
+    acc = sum + u64::from(carry);
     let tail = match *remainder {
         [a, b, c] => u64::from(u16::from_be_bytes([a, b])) + u64::from(u16::from_be_bytes([c, 0])),
         [a, b] => u64::from(u16::from_be_bytes([a, b])),
@@ -101,10 +103,8 @@ mod tests {
             for initial in [0, 1, u64::MAX - 1, u64::MAX] {
                 let mut reference = u64::from(fold(initial));
                 for word in data[..length].chunks(2) {
-                    reference += u64::from(u16::from_be_bytes([
-                        word[0],
-                        *word.get(1).unwrap_or(&0),
-                    ]));
+                    reference +=
+                        u64::from(u16::from_be_bytes([word[0], *word.get(1).unwrap_or(&0)]));
                 }
                 assert_eq!(checksum(&data[..length], initial), !fold(reference));
             }
