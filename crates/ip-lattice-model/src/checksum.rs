@@ -30,15 +30,14 @@ pub fn sum_words(data: &[u8], initial: u64) -> u64 {
         .iter()
         .map(|word| u64::from(u32::from_be_bytes(*word)))
         .sum();
-    let (sum, carry) = acc.overflowing_add(partial);
-    acc = sum + u64::from(carry);
     let tail = match *remainder {
         [a, b, c] => u64::from(u16::from_be_bytes([a, b])) + u64::from(u16::from_be_bytes([c, 0])),
         [a, b] => u64::from(u16::from_be_bytes([a, b])),
         [a] => u64::from(u16::from_be_bytes([a, 0])),
         _ => 0,
     };
-    let (sum, carry) = acc.overflowing_add(tail);
+    // The remaining words and tail together fit in the bounded partial sum.
+    let (sum, carry) = acc.overflowing_add(partial + tail);
     sum + u64::from(carry)
 }
 
@@ -99,7 +98,7 @@ mod tests {
     #[test]
     fn batched_sum_matches_word_reference() {
         let data = [0xff; 4099];
-        for length in [1023, 1024, 1025, 2047, 2048, 2049, 4099] {
+        for length in [0, 1, 2, 3, 20, 40, 64, 1023, 1024, 1025, 2047, 2048, 2049, 4099] {
             for initial in [0, 1, u64::MAX - 1, u64::MAX] {
                 let mut reference = u64::from(fold(initial));
                 for word in data[..length].chunks(2) {
