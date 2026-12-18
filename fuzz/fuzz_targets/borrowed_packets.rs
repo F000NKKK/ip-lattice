@@ -8,6 +8,26 @@ mod packet_contract;
 fuzz_target!(|input: &[u8]| {
     packet_contract::check_packets(input);
 
+    // Exercise valid checksums and in-place Echo Request -> Reply conversion,
+    // including odd lengths and arbitrary payload contents.
+    if input.len() >= 8 {
+        let mut bytes = input[..input.len().min(usize::from(u16::MAX))].to_vec();
+        let address = ip_lattice::model::Ipv6Address::new([0; 8]);
+        assert!(ip_lattice::ipv4::icmp::encode_echo(&mut bytes, false, 1, 2));
+        let mut message = ip_lattice::ipv4::icmp::MessageMut::parse(&mut bytes).unwrap();
+        assert!(message.reply_to_echo());
+        assert!(message.view().verify_checksum());
+        assert_eq!(message.view().echo().unwrap().2, &input[8..input.len().min(usize::from(u16::MAX))]);
+
+        assert!(ip_lattice::ipv6::icmp::encode_echo(
+            &mut bytes, false, 1, 2, address, address,
+        ));
+        let mut message = ip_lattice::ipv6::icmp::MessageMut::parse(&mut bytes).unwrap();
+        assert!(message.reply_to_echo(address, address));
+        assert!(message.view().verify_checksum(address, address));
+        assert_eq!(message.view().echo().unwrap().2, &input[8..input.len().min(usize::from(u16::MAX))]);
+    }
+
     // Keep length fields valid in additional runs so mutations explore
     // both protocol families and the IPv6 extension walker.
     if input.len() >= 20 {
