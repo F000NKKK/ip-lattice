@@ -1,6 +1,48 @@
 use ip_lattice::{ipv4, ipv6, model};
 use link_lattice::{ethernet, model::MacAddress};
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+thread_local! {
+    static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+struct CountingAllocator;
+
+fn record() {
+    let _ = COUNT.try_with(|count| {
+        if let Some(value) = count.get() {
+            count.set(Some(value + 1));
+        }
+    });
+}
+
+// SAFETY: all allocation operations forward the original arguments to System.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        record();
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        record();
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        record();
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
 #[test]
 fn frame_roundtrip() {
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
@@ -14,6 +56,7 @@ fn frame_roundtrip() {
             let start = 14 + depth * 4;
             let mut bytes = vec![0x5a; start + 128 + 16];
             let base = bytes.as_ptr();
+            COUNT.with(|count| count.set(Some(0)));
             let kind = if version == 4 {
                 ethernet::EtherType::IPV4
             } else {
@@ -45,14 +88,20 @@ fn frame_roundtrip() {
                     let mut ip = ipv4::Ipv4PacketMut::parse(payload).unwrap();
                     ip.set_ttl_incremental(63);
                     assert!(ip.view().verify_header_checksum());
-                    assert!(ip.view().icmp().unwrap().verify_checksum());
+                    let message = ip.view().icmp().unwrap();
+                    assert!(message.verify_checksum());
+                    assert_eq!(message.echo().unwrap().2, &[0x5a; 100]);
                 } else {
                     let mut ip = ipv6::Ipv6PacketMut::parse(payload).unwrap();
                     ip.set_hop_limit(63);
-                    assert!(ip.view().icmp().unwrap().unwrap().verify_checksum(v6, v6));
+                    let message = ip.view().icmp().unwrap().unwrap();
+                    assert!(message.verify_checksum(v6, v6));
+                    assert_eq!(message.echo().unwrap().2, &[0x5a; 80]);
                 }
             }
             let bytes = frame.into_owner();
+            let allocations = COUNT.with(|count| count.replace(None).unwrap());
+            assert_eq!(allocations, 0);
             assert_eq!(bytes.as_ptr(), base);
             assert_eq!(&bytes[start + 128..], &[0x5a; 16]);
         }
