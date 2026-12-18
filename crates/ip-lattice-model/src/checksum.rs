@@ -104,15 +104,22 @@ mod tests {
     #[test]
     fn fixed_fold_matches_iterative_reference() {
         let mut state = 0x1234_5678_9abc_def0u64;
-        for value in [0, 1, 0xffff, 0x1_0000, 0xffff_ffff_0000_0002, u64::MAX - 1, u64::MAX]
-            .into_iter()
-            .chain((0..100_000).map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                state
-            }))
-        {
+        for value in [
+            0,
+            1,
+            0xffff,
+            0x1_0000,
+            0xffff_ffff_0001_0000,
+            u64::MAX - 1,
+            u64::MAX,
+        ]
+        .into_iter()
+        .chain((0..100_000).map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        })) {
             let mut reference = value;
             while reference > 0xffff {
                 reference = (reference & 0xffff) + (reference >> 16);
