@@ -97,6 +97,14 @@ impl<'a> IpPacketRef<'a> {
         }
     }
 
+    /// Returns IPv4 TTL or IPv6 Hop Limit.
+    pub fn hop_limit(&self) -> u8 {
+        match self {
+            Self::V4(packet) => packet.ttl(),
+            Self::V6(packet) => packet.hop_limit(),
+        }
+    }
+
     /// Source address in the canonical IP model.
     pub fn source(&self) -> model::IpAddress {
         match self {
@@ -148,6 +156,17 @@ impl<'a> IpPacketMut<'a> {
         ipv6::Ipv6PacketMut::parse(bytes)
             .map(Self::V6)
             .map_err(PacketError::V6)
+    }
+
+    /// Sets the forwarding hop count without touching the upper-layer payload.
+    ///
+    /// IPv4 repairs its header checksum, including any options.
+    /// IPv6 updates only the hop limit.
+    pub fn set_hop_limit(&mut self, value: u8) {
+        match self {
+            Self::V4(packet) => packet.set_ttl(value),
+            Self::V6(packet) => packet.set_hop_limit(value),
+        }
     }
 
     /// Borrows the validated base packet without reparsing.
@@ -223,9 +242,10 @@ mod tests {
             {
                 let mut packet = owner.view_mut().unwrap();
                 packet.payload_mut().fill(42);
-                match &mut packet {
-                    IpPacketMut::V4(packet) => packet.set_ttl(63),
-                    IpPacketMut::V6(packet) => packet.set_hop_limit(63),
+                packet.set_hop_limit(63);
+                assert_eq!(packet.view().hop_limit(), 63);
+                if let IpPacketRef::V4(packet) = packet.view() {
+                    assert!(packet.verify_header_checksum());
                 }
                 assert_eq!(packet.view().payload(), &[42; 4]);
                 assert_eq!(packet.view().bytes().as_ptr(), address);
