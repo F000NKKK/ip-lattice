@@ -44,6 +44,14 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
     !fold(sum_words(data, initial))
 }
 
+/// Updates a valid Internet checksum after replacing one aligned 16-bit word.
+/// Implements RFC 1624 equation 3, including the negative-zero boundary.
+/// The caller must supply the original word and a valid original checksum.
+#[inline]
+pub fn replace_word(checksum: u16, old: u16, new: u16) -> u16 {
+    !fold(u64::from(!checksum) + u64::from(!old) + u64::from(new))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +79,18 @@ mod tests {
                     assert_eq!(checksum(&bytes[boundary..], partial), !reference);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn incremental_update_matches_full_checksum() {
+        assert_eq!(replace_word(0xdd2f, 0x5555, 0x3285), 0);
+        let mut bytes = [0x45, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0, 0];
+        let original = checksum(&bytes, 0);
+        let old = u16::from_be_bytes([bytes[8], bytes[9]]);
+        for new in 0..=u16::MAX {
+            bytes[8..10].copy_from_slice(&new.to_be_bytes());
+            assert_eq!(replace_word(original, old, new), checksum(&bytes, 0));
         }
     }
 
