@@ -43,11 +43,13 @@ pub fn sum_words(data: &[u8], initial: u64) -> u64 {
 
 /// Folds an accumulator from [`sum_words`] into a 16-bit one's-complement
 /// sum (not complemented).
+#[inline]
 pub fn fold(mut acc: u64) -> u16 {
-    while acc > 0xffff {
-        acc = (acc & 0xffff) + (acc >> 16);
-    }
-    u16::try_from(acc).unwrap_or(u16::MAX)
+    acc = (acc & 0xffff_ffff) + (acc >> 32);
+    acc = (acc & 0xffff) + (acc >> 16);
+    acc = (acc & 0xffff) + (acc >> 16);
+    acc = (acc & 0xffff) + (acc >> 16);
+    acc as u16
 }
 
 /// The Internet checksum of `data` on top of the accumulator `initial`:
@@ -92,6 +94,26 @@ mod tests {
                     assert_eq!(checksum(&bytes[boundary..], partial), !reference);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn fixed_fold_matches_iterative_reference() {
+        let mut state = 0x1234_5678_9abc_def0u64;
+        for value in [0, 1, 0xffff, 0x1_0000, u64::MAX - 1, u64::MAX]
+            .into_iter()
+            .chain((0..100_000).map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            }))
+        {
+            let mut reference = value;
+            while reference > 0xffff {
+                reference = (reference & 0xffff) + (reference >> 16);
+            }
+            assert_eq!(u64::from(fold(value)), reference);
         }
     }
 
