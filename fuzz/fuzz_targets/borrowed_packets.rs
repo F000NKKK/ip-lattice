@@ -29,9 +29,28 @@ fuzz_target!(|input: &[u8]| {
         v6[6] = 58; // ICMPv6 directly after the base header.
         packet_contract::check_packets(&v6);
         if v6.len() >= 48 {
-            v6[6] = 0; // Hop-by-Hop header followed by ICMPv6.
+            for extension in [0, 43, 60] {
+                v6[6] = extension;
+                v6[40] = 58;
+                v6[41] = 0;
+                packet_contract::check_packets(&v6);
+            }
+            // Fragment headers, including atomic fragments.
+            v6[6] = 44;
             v6[40] = 58;
+            v6[41..44].fill(0);
+            packet_contract::check_packets(&v6);
+            v6[43] = 1; // More Fragments.
+            packet_contract::check_packets(&v6);
+            v6[43] = 8; // Nonzero fragment offset.
+            packet_contract::check_packets(&v6);
+        }
+        if v6.len() >= 56 {
+            v6[6] = 0;
+            v6[40] = 60;
             v6[41] = 0;
+            v6[48] = 58;
+            v6[49] = 0;
             packet_contract::check_packets(&v6);
         }
     }
