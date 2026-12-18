@@ -47,6 +47,25 @@ fn main() {
             black_box(model::checksum::checksum(black_box(&bytes), 0));
         });
     }
+    // Compare streaming and contiguous checksums over identical bytes.
+    // Allocate input once, outside the measured operation.
+    for size in [1514, 9014] {
+        let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
+        let expected = reference_checksum(&bytes);
+        for segment in [63, 64, 255, 256, 511, 512, 1023, 1024] {
+            let run = |bytes: &[u8]| {
+                let mut stream = model::checksum::Checksum::new(0);
+                for chunk in bytes.chunks(segment) {
+                    stream.update(chunk);
+                }
+                stream.finish()
+            };
+            assert_eq!(run(&bytes), expected);
+            measure(&format!("checksum stream {segment}"), size, || {
+                black_box(run(black_box(&bytes)));
+            });
+        }
+    }
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
     let alternate = model::Ipv4Address::new(192, 0, 2, 2);
     let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
