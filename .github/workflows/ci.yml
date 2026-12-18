@@ -43,3 +43,5 @@ jobs:
           components: rustfmt, clippy
       - name: Verify the locked workspace and packaged Quick Start
         run: bash scripts/publish.sh --check
+      - name: Verify the Link–IP–ICMP buffer round trip
+        run: cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
