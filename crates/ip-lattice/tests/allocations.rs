@@ -128,3 +128,30 @@ fn borrowed_ip_icmp_inside_frame_preserves_storage_and_padding() {
         assert_eq!(allocations, 0);
     }
 }
+
+#[test]
+fn streaming_checksum_preserves_segments_without_heap_allocations() {
+    use model::checksum::{Checksum, checksum};
+
+    let bytes: Vec<u8> = (0..9014).map(|i| (i * 37 + 11) as u8).collect();
+    let expected = checksum(&bytes, u64::MAX);
+    let base = bytes.as_ptr();
+    COUNT.with(|count| count.set(Some(0)));
+    for size in [1, 63, 64, 255, 256, 511, 512, 1023, 1024] {
+        let mut stream = Checksum::new(u64::MAX);
+        for segment in bytes.chunks(size) {
+            stream.update(segment);
+            stream.update(&[]);
+        }
+        assert_eq!(stream.finish(), expected);
+    }
+    let allocations = COUNT.with(|count| count.replace(None).unwrap());
+    assert_eq!(allocations, 0);
+    assert_eq!(bytes.as_ptr(), base);
+    assert!(
+        bytes
+            .iter()
+            .enumerate()
+            .all(|(i, &byte)| byte == (i * 37 + 11) as u8)
+    );
+}
