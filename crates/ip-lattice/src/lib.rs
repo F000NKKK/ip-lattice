@@ -65,6 +65,21 @@ impl<'a> IpPacketRef<'a> {
         }
     }
 
+    /// Parses an IPv4 packet when the enclosing protocol identifies IPv4.
+    /// Unlike version dispatch, this rejects an IPv6 payload in an IPv4 envelope.
+    pub fn parse_v4(bytes: &'a [u8]) -> Result<Self, PacketError> {
+        ipv4::Ipv4PacketRef::parse(bytes)
+            .map(Self::V4)
+            .map_err(PacketError::V4)
+    }
+
+    /// Parses an IPv6 packet when the enclosing protocol identifies IPv6.
+    pub fn parse_v6(bytes: &'a [u8]) -> Result<Self, PacketError> {
+        ipv6::Ipv6PacketRef::parse(bytes)
+            .map(Self::V6)
+            .map_err(PacketError::V6)
+    }
+
     /// The validated packet, excluding trailing padding.
     pub fn bytes(&self) -> &'a [u8] {
         match self {
@@ -119,6 +134,20 @@ impl<'a> IpPacketMut<'a> {
                 .map_err(PacketError::V6),
             version => Err(PacketError::UnsupportedVersion(version)),
         }
+    }
+
+    /// Mutably parses a payload explicitly identified as IPv4.
+    pub fn parse_v4(bytes: &'a mut [u8]) -> Result<Self, PacketError> {
+        ipv4::Ipv4PacketMut::parse(bytes)
+            .map(Self::V4)
+            .map_err(PacketError::V4)
+    }
+
+    /// Mutably parses a payload explicitly identified as IPv6.
+    pub fn parse_v6(bytes: &'a mut [u8]) -> Result<Self, PacketError> {
+        ipv6::Ipv6PacketMut::parse(bytes)
+            .map(Self::V6)
+            .map_err(PacketError::V6)
     }
 
     /// Borrows the validated base packet without reparsing.
@@ -272,6 +301,25 @@ mod tests {
             panic!("validation must return the original owner");
         };
         assert_eq!(owner.as_ptr(), address);
+    }
+
+    #[test]
+    fn explicit_family_rejects_mismatched_envelope_without_mutation() {
+        let mut bytes = [0; 40];
+        bytes[0] = 0x60;
+        assert!(IpPacketRef::parse_v6(&bytes).is_ok());
+        assert!(IpPacketRef::parse_v4(&bytes).is_err());
+        let original = bytes;
+        assert!(IpPacketMut::parse_v4(&mut bytes).is_err());
+        assert_eq!(bytes, original);
+
+        bytes[0] = 0x45;
+        bytes[3] = 20;
+        assert!(IpPacketRef::parse_v4(&bytes).is_ok());
+        assert!(IpPacketRef::parse_v6(&bytes).is_err());
+        let original = bytes;
+        assert!(IpPacketMut::parse_v6(&mut bytes).is_err());
+        assert_eq!(bytes, original);
     }
 
     #[test]
