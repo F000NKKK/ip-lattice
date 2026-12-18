@@ -44,14 +44,33 @@ fn main() {
                     .unwrap();
                     if version == 4 {
                         let mut ip = ipv4::Ipv4PacketMut::encode(
-                            payload, size - header - ip_header, v4, v4, 1, 64,
-                        ).unwrap();
+                            payload,
+                            size - header - ip_header,
+                            v4,
+                            v4,
+                            1,
+                            64,
+                        )
+                        .unwrap();
                         assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
                     } else {
                         let mut ip = ipv6::Ipv6PacketMut::encode(
-                            payload, size - header - ip_header, v6, v6, 58, 64,
-                        ).unwrap();
-                        assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
+                            payload,
+                            size - header - ip_header,
+                            v6,
+                            v6,
+                            58,
+                            64,
+                        )
+                        .unwrap();
+                        assert!(ipv6::icmp::encode_echo(
+                            ip.payload_mut(),
+                            false,
+                            1,
+                            2,
+                            v6,
+                            v6
+                        ));
                     }
                     let frame = match ethernet::EthernetFrame::from_owner(owner) {
                         Ok(frame) => frame,
@@ -83,8 +102,13 @@ fn main() {
                 }
                 samples.sort_by(f64::total_cmp);
                 let ns = samples[3];
-                println!("{version},{depth},{size},{ns:.3},{:.3},{:.3},{:.3},{:.3}",
-                    samples[0], samples[6], 1000.0 / ns, size as f64 * 8.0 / ns);
+                println!(
+                    "{version},{depth},{size},{ns:.3},{:.3},{:.3},{:.3},{:.3}",
+                    samples[0],
+                    samples[6],
+                    1000.0 / ns,
+                    size as f64 * 8.0 / ns
+                );
             }
         }
     }

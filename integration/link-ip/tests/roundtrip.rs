@@ -75,7 +75,14 @@ fn frame_roundtrip() {
                 assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
             } else {
                 let mut ip = ipv6::Ipv6PacketMut::encode(payload, 88, v6, v6, 58, 64).unwrap();
-                assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
+                assert!(ipv6::icmp::encode_echo(
+                    ip.payload_mut(),
+                    false,
+                    1,
+                    2,
+                    v6,
+                    v6
+                ));
             }
             let owner = mem_materia::Buffer::new(bytes);
             let mut frame = ethernet::EthernetFrame::from_owner(owner).unwrap();
@@ -147,14 +154,17 @@ fn pooled_frame_returns_original_slot_without_allocating() {
                 )
                 .unwrap();
                 if version == 4 {
-                    let mut ip =
-                        ipv4::Ipv4PacketMut::encode(payload, 108, v4, v4, 1, 64).unwrap();
+                    let mut ip = ipv4::Ipv4PacketMut::encode(payload, 108, v4, v4, 1, 64).unwrap();
                     assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
                 } else {
-                    let mut ip =
-                        ipv6::Ipv6PacketMut::encode(payload, 88, v6, v6, 58, 64).unwrap();
+                    let mut ip = ipv6::Ipv6PacketMut::encode(payload, 88, v6, v6, 58, 64).unwrap();
                     assert!(ipv6::icmp::encode_echo(
-                        ip.payload_mut(), false, 1, 2, v6, v6
+                        ip.payload_mut(),
+                        false,
+                        1,
+                        2,
+                        v6,
+                        v6
                     ));
                 }
                 let frame = match ethernet::EthernetFrame::from_owner(owner) {

@@ -21,7 +21,7 @@ jobs:
       - name: Verify release allocation regression
         run: cargo test -p ip-lattice --test allocations --release
       - name: Verify cross-layer allocation regression
-        run: cargo test --release --manifest-path integration/link-ip/Cargo.toml
+        run: cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
       - name: Collect throughput baseline
         shell: bash
         run: |
@@ -29,7 +29,7 @@ jobs:
           {
             rustc -Vv
             lscpu
-            cargo run --release --manifest-path integration/link-ip/Cargo.toml --example throughput || exit $?
+            cargo run --release --locked --manifest-path integration/link-ip/Cargo.toml --example throughput || exit $?
             cargo bench -p ip-lattice --bench packet_throughput || exit $?
             cargo bench -p ip-lattice --bench comparison || exit $?
             cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml || exit $?
