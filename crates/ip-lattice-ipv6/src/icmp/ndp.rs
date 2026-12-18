@@ -79,6 +79,23 @@ pub enum MessageKind {
     Redirect,
 }
 
+/// Fixed Router Advertisement fields in wire units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouterAdvertisement {
+    /// Suggested default hop limit (zero means unspecified).
+    pub current_hop_limit: u8,
+    /// Managed address configuration flag.
+    pub managed: bool,
+    /// Other configuration flag.
+    pub other: bool,
+    /// Default router lifetime in seconds.
+    pub router_lifetime: u16,
+    /// Reachable time in milliseconds.
+    pub reachable_time: u32,
+    /// Retransmission timer in milliseconds.
+    pub retrans_timer: u32,
+}
+
 /// Borrowed NDP message with a validated fixed header.
 /// Checksum, IPv6 hop limit, address rules and option semantics are separate.
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +130,22 @@ impl<'a> MessageRef<'a> {
     /// Complete original message.
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
+    }
+
+    /// Reads the fixed Router Advertisement fields.
+    pub fn router_advertisement(&self) -> Option<RouterAdvertisement> {
+        if self.kind != MessageKind::RouterAdvertisement {
+            return None;
+        }
+        let bytes = self.bytes;
+        Some(RouterAdvertisement {
+            current_hop_limit: bytes[4],
+            managed: bytes[5] & 0x80 != 0,
+            other: bytes[5] & 0x40 != 0,
+            router_lifetime: u16::from_be_bytes([bytes[6], bytes[7]]),
+            reachable_time: u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+            retrans_timer: u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+        })
     }
 
     /// Target address of Neighbor Solicitation, Advertisement or Redirect.
@@ -156,6 +189,25 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn router_advertisement_fields() {
+        let bytes = [134, 0, 0, 0, 64, 0xc0, 0x07, 0x08, 0, 0, 0x75, 0x30, 0, 0, 3, 0xe8];
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(
+            message.router_advertisement(),
+            Some(RouterAdvertisement {
+                current_hop_limit: 64,
+                managed: true,
+                other: true,
+                router_lifetime: 1800,
+                reachable_time: 30000,
+                retrans_timer: 1000,
+            })
+        );
+        let solicitation = [133, 0, 0, 0, 0, 0, 0, 0];
+        assert!(MessageRef::parse(&solicitation).unwrap().router_advertisement().is_none());
+    }
 
     #[test]
     fn neighbor_and_redirect_fields() {
