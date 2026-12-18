@@ -171,6 +171,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn destination_unreachable_preserves_quote() {
+        let mut bytes = [42; 49];
+        for code in 0..=u8::MAX {
+            bytes.fill(42);
+            let valid = code <= 15 && code != 4;
+            assert_eq!(encode_destination_unreachable(&mut bytes, code), valid);
+            if valid {
+                let message = MessageRef::parse(&bytes).unwrap();
+                assert_eq!(message.message_type(), 3);
+                assert_eq!(message.code(), code);
+                assert!(message.verify_checksum());
+                assert_eq!(message.quoted_packet().unwrap(), &[42; 41]);
+                assert_eq!(
+                    message.quoted_packet().unwrap().as_ptr(),
+                    bytes[8..].as_ptr()
+                );
+            } else {
+                assert_eq!(bytes, [42; 49]);
+            }
+        }
+        assert!(!encode_destination_unreachable(&mut bytes[..7], 0));
+        assert_eq!(bytes, [42; 49]);
+    }
+
+    #[test]
     fn time_exceeded_preserves_quote_and_rejects_invalid_input() {
         let mut bytes = [42; 31];
         assert!(!encode_time_exceeded(&mut bytes, 2));
