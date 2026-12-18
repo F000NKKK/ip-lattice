@@ -155,7 +155,60 @@ fn lease_lifecycle() {
     }
 }
 
+fn parallel_lifecycle() {
+    use std::sync::Barrier;
+    use std::thread;
+
+    const ITERATIONS: usize = 100_000;
+    let layout = Layout::from_size_align(1514, 64).unwrap();
+    for workers in [1, 2, 4, 8, 16] {
+        for shared in [true, false] {
+            let pools: Vec<_> = (0..if shared { 1 } else { workers })
+                .map(|_| SlabPool::new(layout, if shared { workers } else { 1 }).unwrap())
+                .collect();
+            let ready = Barrier::new(workers + 1);
+            let start = Barrier::new(workers + 1);
+            let mut samples = [0.0; 7];
+            for sample in &mut samples {
+                *sample = thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(workers);
+                    for worker in 0..workers {
+                        let pool = &pools[if shared { 0 } else { worker }];
+                        let ready = &ready;
+                        let start = &start;
+                        handles.push(scope.spawn(move || {
+                            for _ in 0..1000 {
+                                drop(black_box(pool.try_borrow().unwrap()));
+                            }
+                            ready.wait();
+                            start.wait();
+                            let began = Instant::now();
+                            for _ in 0..ITERATIONS {
+                                drop(black_box(pool.try_borrow().unwrap()));
+                            }
+                            began.elapsed().as_secs_f64()
+                        }));
+                    }
+                    ready.wait();
+                    start.wait();
+                    let elapsed = handles
+                        .into_iter()
+                        .map(|handle| handle.join().unwrap())
+                        .fold(0.0_f64, f64::max);
+                    elapsed * 1e9 / (workers * ITERATIONS) as f64
+                });
+            }
+            samples.sort_by(f64::total_cmp);
+            println!(
+                "parallel borrowed shared={shared} workers={workers}: median {:.2} ns/op aggregate | {:.2} Mops/s | min {:.2} max {:.2}",
+                samples[3], 1000.0 / samples[3], samples[0], samples[6]
+            );
+        }
+    }
+}
+
 fn main() {
+    parallel_lifecycle();
     lease_lifecycle();
     checksum_chains();
     println!("Ethernet frame bytes excluding FCS; software processing, not wire throughput");
