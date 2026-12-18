@@ -217,6 +217,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn destination_unreachable_preserves_quote() {
+        let mut bytes = [42; 49];
+        let address = Ipv6Address::new([0; 8]);
+        for code in 0..=u8::MAX {
+            bytes.fill(42);
+            let valid = code <= 6;
+            assert_eq!(encode_destination_unreachable(&mut bytes, code, address, address), valid);
+            if valid {
+                let message = MessageRef::parse(&bytes).unwrap();
+                assert_eq!(message.message_type(), 1);
+                assert_eq!(message.code(), code);
+                assert!(message.verify_checksum(address, address));
+                assert_eq!(message.quoted_packet().unwrap(), &[42; 41]);
+                assert_eq!(
+                    message.quoted_packet().unwrap().as_ptr(),
+                    bytes[8..].as_ptr()
+                );
+            } else {
+                assert_eq!(bytes, [42; 49]);
+            }
+        }
+        assert!(!encode_destination_unreachable(&mut bytes[..7], 0, address, address));
+        assert_eq!(bytes, [42; 49]);
+    }
+
+    #[test]
     fn time_exceeded_preserves_quote_and_rejects_invalid_input() {
         let mut bytes = [42; 49];
         let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
