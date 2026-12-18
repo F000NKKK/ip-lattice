@@ -241,6 +241,25 @@ impl<'a> Ipv4PacketMut<'a> {
         self.update_header_checksum();
     }
 
+    /// Updates TTL in constant time using RFC 1624.
+    ///
+    /// The caller must have verified the existing header checksum or created
+    /// the packet with `encode`. Unlike `set_ttl`, this does not repair an
+    /// invalid incoming checksum.
+    #[inline]
+    pub fn set_ttl_incremental(&mut self, ttl: u8) {
+        let protocol = self.bytes[9];
+        let old = u16::from_be_bytes([self.bytes[8], protocol]);
+        let new = u16::from_be_bytes([ttl, protocol]);
+        let checksum = ip_lattice_model::checksum::replace_word(
+            self.view().header_checksum(),
+            old,
+            new,
+        );
+        self.bytes[8] = ttl;
+        self.bytes[10..12].copy_from_slice(&checksum.to_be_bytes());
+    }
+
     /// Updates the source address and repairs the header checksum.
     pub fn set_source(&mut self, address: Ipv4Address) {
         self.bytes[12..16].copy_from_slice(&address.octets());
@@ -286,6 +305,24 @@ mod tests {
         assert!(view.verify_header_checksum());
         assert_eq!(view.payload(), &[42; 4]);
         assert_eq!(&bytes[24..], &[42; 8]);
+    }
+
+    #[test]
+    fn incremental_ttl_matches_repair_with_options() {
+        for ihl in 5..=15 {
+            let mut bytes = [42; 64];
+            bytes[0] = 0x40 | ihl;
+            bytes[2..4].copy_from_slice(&64u16.to_be_bytes());
+            let mut packet = Ipv4PacketMut::parse(&mut bytes).unwrap();
+            packet.update_header_checksum();
+            for ttl in 0..=u8::MAX {
+                packet.set_ttl_incremental(ttl);
+                assert!(packet.view().verify_header_checksum());
+                let incremental = packet.view().header_checksum();
+                packet.update_header_checksum();
+                assert_eq!(packet.view().header_checksum(), incremental);
+            }
+        }
     }
 
     #[test]
