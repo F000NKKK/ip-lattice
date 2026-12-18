@@ -466,6 +466,35 @@ mod tests {
     }
 
     #[test]
+    fn traverses_all_extension_lengths_without_consuming_link_padding() {
+        #[repr(align(8))]
+        struct Storage([u8; 1 + HEADER_LEN + 2048 + 4]);
+        let mut storage = Storage([0; 1 + HEADER_LEN + 2048 + 4]);
+        let bytes = &mut storage.0[1..];
+        bytes[0] = 0x60;
+        bytes[HEADER_LEN] = 17;
+        for extension in [0, 43, 60] {
+            bytes[6] = extension;
+            for units in 0..=u8::MAX {
+                let header_len = (u16::from(units) + 1) * 8;
+                let upper_offset = HEADER_LEN + usize::from(header_len);
+                bytes[HEADER_LEN + 1] = units;
+                bytes[4..6].copy_from_slice(&(header_len + 1).to_be_bytes());
+                let packet = Ipv6PacketRef::parse(bytes).unwrap();
+                let upper = packet.upper_layer().unwrap();
+                assert_eq!(upper.protocol(), 17);
+                assert_eq!(upper.payload().len(), 1);
+                assert_eq!(upper.payload().as_ptr(), bytes[upper_offset..].as_ptr());
+
+                // Keep the backing storage but declare one byte too few.
+                bytes[4..6].copy_from_slice(&(header_len - 1).to_be_bytes());
+                let packet = Ipv6PacketRef::parse(bytes).unwrap();
+                assert_eq!(packet.upper_layer(), Err(ExtensionError::Truncated));
+            }
+        }
+    }
+
+    #[test]
     fn leaves_opaque_protocols_and_no_next_header_distinct() {
         let mut bytes = [0; 48];
         bytes[0] = 0x60;
