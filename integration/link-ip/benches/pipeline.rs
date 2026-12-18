@@ -138,7 +138,25 @@ fn checksum_chains() {
     }
 }
 
+fn lease_lifecycle() {
+    for size in [64, 1514, 9014] {
+        let pool = SlabPool::new(Layout::from_size_align(size, 64).unwrap(), 1).unwrap();
+        measure("lease owned lifecycle", size, || {
+            let lease = black_box(&pool).try_acquire().unwrap();
+            drop(black_box(lease));
+        });
+        measure("lease borrowed lifecycle", size, || {
+            let lease = black_box(&pool).try_borrow().unwrap();
+            drop(black_box(lease));
+        });
+        measure("vec alloc zeroed drop", size, || {
+            drop(black_box(vec![0u8; black_box(size)]));
+        });
+    }
+}
+
 fn main() {
+    lease_lifecycle();
     checksum_chains();
     println!("Ethernet frame bytes excluding FCS; software processing, not wire throughput");
     let tags = [
