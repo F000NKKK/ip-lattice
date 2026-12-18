@@ -472,6 +472,42 @@ pub fn encode_message(
     true
 }
 
+/// Errors when validating NDP directly from an IPv6 packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketValidationError {
+    /// IPv6 extension traversal failed.
+    Extension(crate::ExtensionError),
+    /// An NDP type has a malformed fixed header.
+    Header,
+    /// NDP receive validation failed.
+    Validation(ValidationError),
+}
+
+/// Validates NDP directly from the enclosing IPv6 packet.
+/// Returns None for other upper-layer protocols or ICMPv6 types.
+/// Effective checksum addresses are explicit for packets with routing headers.
+pub fn validate_packet<'a>(
+    packet: &crate::Ipv6PacketRef<'a>,
+    checksum_source: ip_lattice_model::Ipv6Address,
+    checksum_destination: ip_lattice_model::Ipv6Address,
+) -> Result<Option<MessageRef<'a>>, PacketValidationError> {
+    let upper = packet.upper_layer().map_err(PacketValidationError::Extension)?;
+    if upper.protocol() != 58 || !matches!(upper.payload().first(), Some(133..=137)) {
+        return Ok(None);
+    }
+    let message = MessageRef::parse(upper.payload()).ok_or(PacketValidationError::Header)?;
+    message
+        .validate_envelope(checksum_source, checksum_destination, packet.hop_limit(), false)
+        .map_err(PacketValidationError::Validation)?;
+    message
+        .validate_addresses(packet.source(), packet.destination())
+        .map_err(PacketValidationError::Validation)?;
+    message
+        .validate_dad(packet.source(), packet.destination())
+        .map_err(PacketValidationError::Validation)?;
+    Ok(Some(message))
+}
+
 /// Errors in the common NDP receive envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationError {
