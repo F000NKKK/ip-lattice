@@ -1,0 +1,21 @@
+[package]
+name = "ip-lattice-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ip-lattice = { path = "../crates/ip-lattice" }
+
+[workspace]
+
+[[bin]]
+name = "borrowed_packets"
+path = "fuzz_targets/borrowed_packets.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,30 @@
+name: Parser validation
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-16
+          components: miri, rustfmt
+      - name: Check packet ownership under Miri
+        run: cargo miri test --locked -p ip-lattice --test packet_contract --test icmp_boundaries
+      - name: Check packet ownership under Tree Borrows
+        env:
+          MIRIFLAGS: -Zmiri-tree-borrows
+        run: cargo miri test --locked -p ip-lattice --test packet_contract --test icmp_boundaries
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Check borrowed and owned packet parsing
+        run: |
+          cargo fmt --manifest-path fuzz/Cargo.toml --check
+          cargo fetch --locked --manifest-path fuzz/Cargo.toml
+          cargo fuzz run borrowed_packets -- -max_total_time=30 -max_len=4096
