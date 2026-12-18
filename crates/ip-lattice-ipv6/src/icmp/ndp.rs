@@ -221,6 +221,81 @@ pub struct RouterAdvertisement {
     pub retrans_timer: u32,
 }
 
+/// Fixed fields for encoding a Neighbor Discovery message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageFields {
+    RouterSolicitation,
+    RouterAdvertisement(RouterAdvertisement),
+    NeighborSolicitation {
+        target: ip_lattice_model::Ipv6Address,
+    },
+    NeighborAdvertisement {
+        target: ip_lattice_model::Ipv6Address,
+        router: bool,
+        solicited: bool,
+        override_flag: bool,
+    },
+    Redirect {
+        target: ip_lattice_model::Ipv6Address,
+        destination: ip_lattice_model::Ipv6Address,
+    },
+}
+
+/// Encodes the fixed header and checksum, preserving pre-encoded options.
+/// Invalid lengths leave the entire buffer unchanged.
+pub fn encode_message(
+    bytes: &mut [u8],
+    fields: MessageFields,
+    source: ip_lattice_model::Ipv6Address,
+    destination: ip_lattice_model::Ipv6Address,
+) -> bool {
+    let (ty, len) = match fields {
+        MessageFields::RouterSolicitation => (133, 8),
+        MessageFields::RouterAdvertisement(_) => (134, 16),
+        MessageFields::NeighborSolicitation { .. } => (135, 24),
+        MessageFields::NeighborAdvertisement { .. } => (136, 24),
+        MessageFields::Redirect { .. } => (137, 40),
+    };
+    if u32::try_from(bytes.len()).is_err() || bytes.len() < len {
+        return false;
+    }
+    let header = &mut bytes[..len];
+    header.fill(0);
+    header[0] = ty;
+    match fields {
+        MessageFields::RouterSolicitation => {}
+        MessageFields::RouterAdvertisement(ra) => {
+            header[4] = ra.current_hop_limit;
+            header[5] = (u8::from(ra.managed) << 7) | (u8::from(ra.other) << 6);
+            header[6..8].copy_from_slice(&ra.router_lifetime.to_be_bytes());
+            header[8..12].copy_from_slice(&ra.reachable_time.to_be_bytes());
+            header[12..16].copy_from_slice(&ra.retrans_timer.to_be_bytes());
+        }
+        MessageFields::NeighborSolicitation { target } => {
+            header[8..24].copy_from_slice(&std::net::Ipv6Addr::from(target).octets());
+        }
+        MessageFields::NeighborAdvertisement {
+            target,
+            router,
+            solicited,
+            override_flag,
+        } => {
+            header[4] = (u8::from(router) << 7)
+                | (u8::from(solicited) << 6)
+                | (u8::from(override_flag) << 5);
+            header[8..24].copy_from_slice(&std::net::Ipv6Addr::from(target).octets());
+        }
+        MessageFields::Redirect { target, destination } => {
+            header[8..24].copy_from_slice(&std::net::Ipv6Addr::from(target).octets());
+            header[24..40].copy_from_slice(&std::net::Ipv6Addr::from(destination).octets());
+        }
+    }
+    let value = super::message_checksum(bytes, source, destination)
+        .expect("validated message length");
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
 /// Borrowed NDP message with a validated fixed header.
 /// Checksum, IPv6 hop limit, address rules and option semantics are separate.
 #[derive(Debug, Clone, Copy)]
