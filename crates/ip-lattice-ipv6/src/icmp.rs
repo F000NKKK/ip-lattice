@@ -103,9 +103,57 @@ pub fn encode_echo(
     true
 }
 
+/// Mutable common ICMP header borrowing caller-owned storage.
+pub struct MessageMut<'a> {
+    bytes: &'a mut [u8],
+}
+
+impl<'a> MessageMut<'a> {
+    /// Validates the common header length.
+    pub fn parse(bytes: &'a mut [u8]) -> Option<Self> {
+        if bytes.len() < 4 || u32::try_from(bytes.len()).is_err() {
+            return None;
+        }
+        Some(Self { bytes })
+    }
+
+    /// Borrows the message without copying.
+    pub fn view(&self) -> MessageRef<'_> {
+        MessageRef { bytes: self.bytes }
+    }
+
+    /// Borrows echo data only for a valid echo header.
+    /// The caller must repair the checksum after editing.
+    pub fn echo_data_mut(&mut self) -> Option<&mut [u8]> {
+        self.view().echo()?;
+        Some(&mut self.bytes[8..])
+    }
+
+    /// Recomputes the checksum after editing the message.
+    pub fn update_checksum(&mut self, source: Ipv6Address, destination: Ipv6Address) {
+        self.bytes[2..4].fill(0);
+        let value = message_checksum(self.bytes, source, destination).expect("validated message length");
+        self.bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutable_echo_repairs_checksum_without_copying() {
+        let mut bytes = [0; 11];
+        let address = Ipv6Address::new([0; 8]);
+        assert!(encode_echo(&mut bytes, false, 1, 2, address, address));
+        let ptr = bytes.as_ptr();
+        let mut message = MessageMut::parse(&mut bytes).unwrap();
+        message.echo_data_mut().unwrap().fill(42);
+        message.update_checksum(address, address);
+        assert!(message.view().verify_checksum(address, address));
+        assert_eq!(message.view().bytes().as_ptr(), ptr);
+        assert_eq!(message.view().echo().unwrap().2, &[42; 3]);
+    }
 
     #[test]
     fn error_quote_borrows_truncated_original_packet() {
