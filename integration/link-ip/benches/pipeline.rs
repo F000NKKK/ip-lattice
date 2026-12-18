@@ -71,7 +71,36 @@ fn measure(label: &str, size: usize, mut run: impl FnMut()) {
     );
 }
 
+fn checksum_chains() {
+    use mem_materia::{BufferChain, Segment};
+    use model::checksum::{Checksum, checksum};
+
+    for size in [1514, 9014] {
+        let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
+        let expected = checksum(&bytes, 0);
+        measure("checksum contiguous", size, || {
+            black_box(checksum(black_box(&bytes), 0));
+        });
+        for segment in [63, 64, 255, 256, 1023, 1024] {
+            let mut chain = BufferChain::new(size, size.div_ceil(segment));
+            for chunk in bytes.chunks(segment) {
+                assert!(chain.push(Segment::new(chunk.to_vec())).is_ok());
+            }
+            let run = || {
+                let mut stream = Checksum::new(0);
+                stream.update_segments(black_box(&chain).chunks());
+                stream.finish()
+            };
+            assert_eq!(run(), expected);
+            measure(&format!("checksum chain {segment}"), size, || {
+                black_box(run());
+            });
+        }
+    }
+}
+
 fn main() {
+    checksum_chains();
     println!("Ethernet frame bytes excluding FCS; software processing, not wire throughput");
     let tags = [
         ethernet::VlanTag::new(ethernet::EtherType::SERVICE_VLAN, 100).unwrap(),
