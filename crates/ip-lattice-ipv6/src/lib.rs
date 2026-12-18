@@ -146,9 +146,24 @@ impl<'a> Ipv6PacketRef<'a> {
     /// atomic fragments) are rejected; AH, ESP and other unhandled headers
     /// are returned as terminal protocol numbers, not decrypted or skipped.
     /// No Next Header (59) yields an empty payload.
+    #[inline]
     pub fn upper_layer(&self) -> Result<UpperLayerRef<'a>, ExtensionError> {
-        let mut protocol = self.next_header();
-        let mut payload = self.payload();
+        let protocol = self.next_header();
+        let payload = self.payload();
+        match protocol {
+            0 | 43 | 44 | 60 => Self::walk_extensions(protocol, payload),
+            59 => Ok(UpperLayerRef {
+                protocol,
+                payload: &payload[..0],
+            }),
+            _ => Ok(UpperLayerRef { protocol, payload }),
+        }
+    }
+
+    fn walk_extensions(
+        mut protocol: u8,
+        mut payload: &'a [u8],
+    ) -> Result<UpperLayerRef<'a>, ExtensionError> {
         let mut first = true;
 
         loop {

@@ -33,7 +33,28 @@ fn reference_checksum(bytes: &[u8]) -> u16 {
     !(sum as u16)
 }
 
+fn ipv6_upper_layer_throughput() {
+    for (count, next_header) in [17, 0, 43].into_iter().enumerate() {
+        let mut bytes = [0; 96];
+        bytes[0] = 0x60;
+        bytes[5] = 56;
+        bytes[6] = next_header;
+        bytes[40] = if count == 2 { 60 } else { 17 };
+        bytes[48] = 17;
+        let ip = ipv6::Ipv6PacketRef::parse(&bytes).unwrap();
+        let upper = ip.upper_layer().unwrap();
+        assert_eq!(upper.protocol(), 17);
+        assert_eq!(upper.payload().as_ptr(), bytes[40 + 8 * count..].as_ptr());
+        measure(&format!("ipv6 upper layer +{count}"), bytes.len(), || {
+            let ip = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
+            let upper = ip.upper_layer().unwrap();
+            black_box((upper.protocol(), upper.payload()));
+        });
+    }
+}
+
 fn main() {
+    ipv6_upper_layer_throughput();
     for size in [20, 40, 64, 1514, 9014] {
         let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
         assert_eq!(
