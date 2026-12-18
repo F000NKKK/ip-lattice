@@ -5,6 +5,9 @@
 use ip_lattice_model::Ipv6Address;
 
 pub mod icmp;
+mod ndp_validation;
+
+pub use ndp_validation::NdpError;
 
 /// IPv6 fixed header size.
 pub const HEADER_LEN: usize = 40;

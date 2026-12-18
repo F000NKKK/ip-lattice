@@ -12,11 +12,17 @@ pub enum OptionError {
 /// Prefix Information fields in wire units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrefixInformation {
+    /// Number of significant bits in the advertised prefix.
     pub prefix_length: u8,
+    /// The prefix can be used to determine on-link destinations.
     pub on_link: bool,
+    /// The prefix can be used for autonomous address configuration.
     pub autonomous: bool,
+    /// Lifetime of the prefix in seconds.
     pub valid_lifetime: u32,
+    /// Preferred lifetime in seconds.
     pub preferred_lifetime: u32,
+    /// Advertised IPv6 prefix.
     pub prefix: ip_lattice_model::Ipv6Address,
 }
 
@@ -82,15 +88,22 @@ impl<'a> OptionRef<'a> {
     }
 }
 
+fn option_units(length: usize) -> Option<u8> {
+    if length < 8 || !length.is_multiple_of(8) {
+        return None;
+    }
+    u8::try_from(length / 8).ok()
+}
+
 /// Initializes a link-layer address option around existing address bytes.
 /// The supplied slice must include the complete option and any padding.
 /// Only the type and length fields are written.
 pub fn encode_link_layer_address(bytes: &mut [u8], target: bool) -> bool {
-    if bytes.len() < 8 || bytes.len() % 8 != 0 || bytes.len() > 2040 {
+    let Some(units) = option_units(bytes.len()) else {
         return false;
-    }
+    };
     bytes[0] = if target { 2 } else { 1 };
-    bytes[1] = (bytes.len() / 8) as u8;
+    bytes[1] = units;
     true
 }
 
@@ -98,10 +111,9 @@ pub fn encode_link_layer_address(bytes: &mut [u8], target: bool) -> bool {
 /// The supplied slice includes the eight-byte header and any wire padding.
 /// The packet region is not modified.
 pub fn encode_redirected_header(bytes: &mut [u8]) -> bool {
-    if bytes.len() < 8 || bytes.len() % 8 != 0 || bytes.len() > 2040 {
+    let Some(units) = option_units(bytes.len()) else {
         return false;
-    }
-    let units = (bytes.len() / 8) as u8;
+    };
     bytes[..8].fill(0);
     bytes[0] = 4;
     bytes[1] = units;
