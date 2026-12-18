@@ -21,17 +21,18 @@ fn measure_three(
         buffer();
         slab();
     }
-    let mut samples = [[0.0; 7]; 3];
-    for round in 0..7 {
+    let mut rounds = [[0.0; 3]; 7];
+    for (round, elapsed) in rounds.iter_mut().enumerate() {
         for offset in 0..3 {
             let index = (round + offset) % 3;
-            samples[index][round] = match index {
+            elapsed[index] = match index {
                 0 => sample(&mut vec),
                 1 => sample(&mut buffer),
                 _ => sample(&mut slab),
             };
         }
     }
+    let mut samples = std::array::from_fn(|case| rounds.map(|elapsed| elapsed[case]));
     for case in &mut samples {
         case.sort_by(f64::total_cmp);
     }
