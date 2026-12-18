@@ -46,8 +46,9 @@ pub fn sum_words(data: &[u8], initial: u64) -> u64 {
 #[inline]
 pub fn fold(mut acc: u64) -> u16 {
     acc = (acc & 0xffff_ffff) + (acc >> 32);
-    // After the 32-bit fold, acc <= 0x1_ffff_fffe.
-    // The next fold is <= 0x1_fffd, and the final one <= 0xffff.
+    // Fold the remaining 33-bit value to 32 bits before the two
+    // 16-bit folds. Otherwise a carry of 0x1_0000 can survive.
+    acc = (acc & 0xffff_ffff) + (acc >> 32);
     acc = (acc & 0xffff) + (acc >> 16);
     acc = (acc & 0xffff) + (acc >> 16);
     acc as u16
@@ -103,7 +104,7 @@ mod tests {
     #[test]
     fn fixed_fold_matches_iterative_reference() {
         let mut state = 0x1234_5678_9abc_def0u64;
-        for value in [0, 1, 0xffff, 0x1_0000, u64::MAX - 1, u64::MAX]
+        for value in [0, 1, 0xffff, 0x1_0000, 0xffff_ffff_0000_0002, u64::MAX - 1, u64::MAX]
             .into_iter()
             .chain((0..100_000).map(|_| {
                 state ^= state << 13;
