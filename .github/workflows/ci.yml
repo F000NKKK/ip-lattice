@@ -29,3 +29,21 @@ jobs:
       - run: cargo test --workspace --all-features
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo doc --workspace --no-deps
+
+  msrv:
+    name: MSRV 1.100 (workspace)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - run: cargo test --workspace --all-features
+      - run: cargo check --workspace --no-default-features
+      - name: Verify package contents
+        run: |
+          cargo package -p ip-lattice-model --list
+          cargo package -p ip-lattice-ipv4 --list
+          cargo package -p ip-lattice-ipv6 --list
+          cargo package -p ip-lattice --list
