@@ -82,6 +82,38 @@ impl<'a> OptionRef<'a> {
     }
 }
 
+/// Encodes an MTU option into the first eight bytes, preserving the tail.
+pub fn encode_mtu(bytes: &mut [u8], mtu: u32) -> bool {
+    let Some(option) = bytes.get_mut(..8) else {
+        return false;
+    };
+    option.fill(0);
+    option[0] = 5;
+    option[1] = 1;
+    option[4..8].copy_from_slice(&mtu.to_be_bytes());
+    true
+}
+
+/// Encodes Prefix Information into the first 32 bytes, preserving the tail.
+/// Invalid prefix lengths leave the buffer unchanged.
+pub fn encode_prefix_information(bytes: &mut [u8], prefix: PrefixInformation) -> bool {
+    if prefix.prefix_length > 128 {
+        return false;
+    }
+    let Some(option) = bytes.get_mut(..32) else {
+        return false;
+    };
+    option.fill(0);
+    option[0] = 3;
+    option[1] = 4;
+    option[2] = prefix.prefix_length;
+    option[3] = (u8::from(prefix.on_link) << 7) | (u8::from(prefix.autonomous) << 6);
+    option[4..8].copy_from_slice(&prefix.valid_lifetime.to_be_bytes());
+    option[8..12].copy_from_slice(&prefix.preferred_lifetime.to_be_bytes());
+    option[16..32].copy_from_slice(&std::net::Ipv6Addr::from(prefix.prefix).octets());
+    true
+}
+
 /// Iterates over options without allocating or copying.
 /// Stops permanently after the first malformed option.
 pub struct Options<'a> {
@@ -248,6 +280,34 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encode_fixed_options_preserves_tail() {
+        let mut bytes = [42; 48];
+        let mut prefix = PrefixInformation {
+            prefix_length: 129,
+            on_link: true,
+            autonomous: false,
+            valid_lifetime: 60,
+            preferred_lifetime: 30,
+            prefix: ip_lattice_model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0]),
+        };
+        assert!(!encode_prefix_information(&mut bytes, prefix));
+        prefix.prefix_length = 64;
+        assert!(!encode_prefix_information(&mut bytes[..31], prefix));
+        assert!(!encode_mtu(&mut bytes[..7], 1280));
+        assert_eq!(bytes, [42; 48]);
+        assert!(encode_prefix_information(&mut bytes, prefix));
+        assert!(encode_mtu(&mut bytes[32..], 1280));
+        let mut options = Options::new(&bytes[..40]);
+        assert_eq!(
+            options.next().unwrap().unwrap().prefix_information(),
+            Some(prefix)
+        );
+        assert_eq!(options.next().unwrap().unwrap().mtu(), Some(1280));
+        assert!(options.next().is_none());
+        assert_eq!(&bytes[40..], &[42; 8]);
+    }
 
     #[test]
     fn prefix_information_fields_and_length() {
