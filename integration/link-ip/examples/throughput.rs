@@ -1,0 +1,89 @@
+use ip_lattice::{ipv4, ipv6, model};
+use link_lattice::{ethernet, model::MacAddress};
+use mem_materia::{Buffer, native::SlabPool};
+use std::{alloc::Layout, hint::black_box, time::Instant};
+
+fn main() {
+    let v4 = model::Ipv4Address::new(192, 0, 2, 1);
+    let v6 = model::Ipv6Address::new([0; 8]);
+    let tags = [
+        ethernet::VlanTag::new(ethernet::EtherType::SERVICE_VLAN, 100).unwrap(),
+        ethernet::VlanTag::new(ethernet::EtherType::VLAN, 200).unwrap(),
+    ];
+    const ITERATIONS: usize = 200_000;
+    println!("version,tags,frame_bytes,median_ns,min_ns,max_ns,mpps,gbps");
+    for version in [4, 6] {
+        for depth in 0..=2 {
+            for size in [64usize, 1514, 9014] {
+                let header = 14 + depth * 4;
+                let ip_header = if version == 4 { 20 } else { 40 };
+                if size < header + ip_header + 8 {
+                    continue;
+                }
+                let pool = SlabPool::new(Layout::from_size_align(size, 64).unwrap(), 1).unwrap();
+                let kind = if version == 4 {
+                    ethernet::EtherType::IPV4
+                } else {
+                    ethernet::EtherType::IPV6
+                };
+                let mut initial = pool.try_acquire().unwrap();
+                initial.as_mut().fill(0x5a);
+                drop(initial);
+                let mut process = || {
+                    let lease = pool.try_acquire().unwrap();
+                    let mut owner = Buffer::new(lease);
+                    let payload = ethernet::encode_header(
+                        owner.as_mut(),
+                        MacAddress::new([2; 6]),
+                        MacAddress::new([4; 6]),
+                        &tags[..depth],
+                        kind,
+                    )
+                    .unwrap();
+                    if version == 4 {
+                        let mut ip = ipv4::Ipv4PacketMut::encode(
+                            payload, size - header - ip_header, v4, v4, 1, 64,
+                        ).unwrap();
+                        assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
+                    } else {
+                        let mut ip = ipv6::Ipv6PacketMut::encode(
+                            payload, size - header - ip_header, v6, v6, 58, 64,
+                        ).unwrap();
+                        assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
+                    }
+                    let frame = match ethernet::EthernetFrame::from_owner(owner) {
+                        Ok(frame) => frame,
+                        Err(_) => panic!("invalid encoded frame"),
+                    };
+                    let view = frame.view().unwrap();
+                    let inner = view.encapsulated().unwrap();
+                    let payload = black_box(inner.payload());
+                    if version == 4 {
+                        let ip = ipv4::Ipv4PacketRef::parse(payload).unwrap();
+                        assert!(ip.verify_header_checksum());
+                        assert!(ip.icmp().unwrap().verify_checksum());
+                    } else {
+                        let ip = ipv6::Ipv6PacketRef::parse(payload).unwrap();
+                        assert!(ip.icmp().unwrap().unwrap().verify_checksum(v6, v6));
+                    }
+                    drop(black_box(frame.into_owner()));
+                };
+                for _ in 0..10_000 {
+                    process();
+                }
+                let mut samples = [0.0; 7];
+                for sample in &mut samples {
+                    let start = Instant::now();
+                    for _ in 0..ITERATIONS {
+                        process();
+                    }
+                    *sample = start.elapsed().as_secs_f64() * 1e9 / ITERATIONS as f64;
+                }
+                samples.sort_by(f64::total_cmp);
+                let ns = samples[3];
+                println!("{version},{depth},{size},{ns:.3},{:.3},{:.3},{:.3},{:.3}",
+                    samples[0], samples[6], 1000.0 / ns, size as f64 * 8.0 / ns);
+            }
+        }
+    }
+}
