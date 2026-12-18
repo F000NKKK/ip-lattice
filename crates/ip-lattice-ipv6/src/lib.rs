@@ -160,6 +160,26 @@ impl<'a> Ipv6PacketRef<'a> {
         }
     }
 
+    /// Eight-bit traffic class.
+    pub fn traffic_class(&self) -> u8 {
+        (self.bytes[0] << 4) | (self.bytes[1] >> 4)
+    }
+
+    /// Differentiated Services Code Point (six bits).
+    pub fn dscp(&self) -> u8 {
+        self.traffic_class() >> 2
+    }
+
+    /// Explicit Congestion Notification (two bits).
+    pub fn ecn(&self) -> u8 {
+        self.traffic_class() & 3
+    }
+
+    /// Twenty-bit flow label.
+    pub fn flow_label(&self) -> u32 {
+        u32::from_be_bytes([0, self.bytes[1] & 15, self.bytes[2], self.bytes[3]])
+    }
+
     /// Hop limit.
     pub fn hop_limit(&self) -> u8 {
         self.bytes[7]
@@ -198,6 +218,18 @@ mod tests {
         assert_eq!(packet.payload().as_ptr(), bytes[40..].as_ptr());
         assert_eq!(packet.next_header(), 17);
         assert_eq!(packet.hop_limit(), 64);
+    }
+
+    #[test]
+    fn reads_traffic_class_and_flow_label_without_version_bits() {
+        let mut bytes = [0; 40];
+        bytes[..4].copy_from_slice(&[0x6a, 0xbc, 0xde, 0xf0]);
+        bytes[6] = 59;
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        assert_eq!(packet.traffic_class(), 0xab);
+        assert_eq!(packet.dscp(), 42);
+        assert_eq!(packet.ecn(), 3);
+        assert_eq!(packet.flow_label(), 0xcdef0);
     }
 
     #[test]
