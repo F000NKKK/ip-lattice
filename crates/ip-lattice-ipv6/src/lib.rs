@@ -127,6 +127,7 @@ impl<'a> Ipv6PacketRef<'a> {
     }
 
     /// Payload, including any extension headers.
+    #[inline]
     pub fn payload(&self) -> &'a [u8] {
         &self.bytes[HEADER_LEN..]
     }
