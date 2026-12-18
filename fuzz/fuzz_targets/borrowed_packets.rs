@@ -8,15 +8,43 @@ mod packet_contract;
 fuzz_target!(|input: &[u8]| {
     packet_contract::check_packets(input);
 
-    // Independent 16-bit reference, including odd trailing bytes.
-    let mut sum = 0u64;
-    for word in input.chunks(2) {
-        sum += u64::from(u16::from_be_bytes([word[0], word.get(1).copied().unwrap_or(0)]));
+    // Independent 16-bit reference with arbitrary initial sums and
+    // even split boundaries, including the native-endian fast path.
+    use ip_lattice::model::checksum::{checksum, sum_words, replace_word};
+    let mut seed = [0; 8];
+    let count = input.len().min(seed.len());
+    seed[..count].copy_from_slice(&input[..count]);
+    let initial = u64::from_be_bytes(seed);
+    let boundary = (initial as usize % (input.len() / 2 + 1)) * 2;
+    for initial in [0, initial, u64::MAX - (initial & 0xffff)] {
+        let mut sum = initial;
+        while sum > 0xffff {
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        for word in input.chunks(2) {
+            sum += u64::from(u16::from_be_bytes([word[0], word.get(1).copied().unwrap_or(0)]));
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        let expected = !(sum as u16);
+        assert_eq!(checksum(input, initial), expected);
+        let partial = sum_words(&input[..boundary], initial);
+        assert_eq!(checksum(&input[boundary..], partial), expected);
     }
-    while sum > 0xffff {
-        sum = (sum & 0xffff) + (sum >> 16);
-    }
-    assert_eq!(ip_lattice::model::checksum::checksum(input, 0), !(sum as u16));
+
+    // Keep a nonzero unchanged word so the full checksum and RFC 1624
+    // replacement have the same one's-complement zero representation.
+    let old = u16::from_be_bytes([seed[0], seed[1]]);
+    let new = u16::from_be_bytes([seed[2], seed[3]]);
+    let fixed = u16::from_be_bytes([seed[4], seed[5]]) | 1;
+    let [a, b] = fixed.to_be_bytes();
+    let [c, d] = old.to_be_bytes();
+    let [e, f] = new.to_be_bytes();
+    let original = checksum(&[a, b, c, d], 0);
+    let updated = replace_word(original, old, new);
+    let sum = u32::from(fixed) + u32::from(new);
+    let expected = !(((sum & 0xffff) + (sum >> 16)) as u16);
+    assert_eq!(updated, expected);
+    assert_eq!(updated, checksum(&[a, b, e, f], 0));
 
     // Every successful option must borrow the next contiguous wire region.
     use ip_lattice::ipv6::icmp::ndp;
