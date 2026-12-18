@@ -1,7 +1,4 @@
-use crate::{
-    ExtensionError, Ipv6PacketRef,
-    icmp::{message_checksum, ndp},
-};
+use crate::{ExtensionError, Ipv6PacketRef, icmp::ndp};
 use core::fmt;
 use ip_lattice_model::Ipv6Address;
 use ndp::MessageKind;
@@ -56,19 +53,17 @@ impl<'a> Ipv6PacketRef<'a> {
             return Ok(None);
         }
         let message = ndp::MessageRef::parse(bytes).ok_or(NdpError::Header)?;
-        if self.hop_limit() != 255 {
-            return Err(NdpError::HopLimit);
-        }
         let source = self.source();
         let destination = self.destination();
-        if message_checksum(bytes, source, destination) != Some(0) {
-            return Err(NdpError::Checksum);
-        }
-
-        let mut source_link_layer = false;
-        for option in message.options() {
-            source_link_layer |= option.map_err(NdpError::Option)?.option_type() == 1;
-        }
+        // upper_layer already rejects both active and atomic Fragment headers.
+        let source_link_layer = message
+            .check_envelope(source, destination, self.hop_limit(), false)
+            .map_err(|error| match error {
+                ndp::ValidationError::HopLimit => NdpError::HopLimit,
+                ndp::ValidationError::Fragmented => NdpError::Extension(ExtensionError::Fragmented),
+                ndp::ValidationError::Checksum => NdpError::Checksum,
+                ndp::ValidationError::Options(error) => NdpError::Option(error),
+            })?;
         validate_addresses(&message, source, destination, source_link_layer)?;
         Ok(Some(message))
     }

@@ -133,3 +133,33 @@ fn validates_router_solicitation_and_redirect_addresses() {
         NdpError::AddressRules
     );
 }
+
+#[test]
+fn envelope_scans_past_source_link_layer_address_before_applying_address_rules() {
+    // The first option is a complete Source Link-Layer Address. Following it
+    // with an unknown option is fine unless that option's length is invalid.
+    let mut rs = [
+        133, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 0, 0, 1, 250, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let invalid = packet(&rs, UNSPECIFIED, ALL_NODES, 255);
+    let parsed = ndp::MessageRef::parse(&invalid[40..]).unwrap();
+    assert_eq!(
+        parsed.validate_envelope(UNSPECIFIED, ALL_NODES, 255, false),
+        Err(ndp::ValidationError::Options(ndp::OptionError::ZeroLength))
+    );
+    assert_eq!(
+        ndp(&invalid).unwrap_err(),
+        NdpError::Option(ndp::OptionError::ZeroLength)
+    );
+
+    rs[17] = 1;
+    let valid = packet(&rs, LINK_LOCAL, ALL_NODES, 255);
+    assert!(ndp(&valid).unwrap().is_some());
+    let wrong_source = packet(&rs, UNSPECIFIED, ALL_NODES, 255);
+    let parsed = ndp::MessageRef::parse(&wrong_source[40..]).unwrap();
+    assert_eq!(
+        parsed.validate_envelope(UNSPECIFIED, ALL_NODES, 255, false),
+        Ok(())
+    );
+    assert_eq!(ndp(&wrong_source).unwrap_err(), NdpError::AddressRules);
+}

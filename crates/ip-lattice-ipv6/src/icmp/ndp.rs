@@ -365,6 +365,19 @@ impl<'a> MessageRef<'a> {
         hop_limit: u8,
         fragmented: bool,
     ) -> Result<(), ValidationError> {
+        self.check_envelope(source, destination, hop_limit, fragmented)
+            .map(|_| ())
+    }
+
+    // The packet-level address checks also need to know about the source
+    // link-layer option. Return its presence from the same structural scan.
+    pub(crate) fn check_envelope(
+        &self,
+        source: ip_lattice_model::Ipv6Address,
+        destination: ip_lattice_model::Ipv6Address,
+        hop_limit: u8,
+        fragmented: bool,
+    ) -> Result<bool, ValidationError> {
         if hop_limit != 255 {
             return Err(ValidationError::HopLimit);
         }
@@ -374,10 +387,11 @@ impl<'a> MessageRef<'a> {
         if super::message_checksum(self.bytes, source, destination) != Some(0) {
             return Err(ValidationError::Checksum);
         }
+        let mut source_link_layer = false;
         for option in self.options() {
-            option.map_err(ValidationError::Options)?;
+            source_link_layer |= option.map_err(ValidationError::Options)?.option_type() == 1;
         }
-        Ok(())
+        Ok(source_link_layer)
     }
 
     /// Message kind.
