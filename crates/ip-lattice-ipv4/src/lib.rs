@@ -154,9 +154,92 @@ impl<'a> Ipv4PacketRef<'a> {
     }
 }
 
+/// Mutable IPv4 packet with a validated, fixed header and payload range.
+///
+/// Header edits recompute the checksum; payload edits do not affect it.
+pub struct Ipv4PacketMut<'a> {
+    bytes: &'a mut [u8],
+    header_len: usize,
+}
+
+impl<'a> Ipv4PacketMut<'a> {
+    /// Validates the packet and excludes trailing padding.
+    pub fn parse(bytes: &'a mut [u8]) -> Result<Self, PacketError> {
+        let packet = Ipv4PacketRef::parse(bytes)?;
+        let header_len = packet.header_len;
+        let len = packet.bytes().len();
+        Ok(Self {
+            bytes: &mut bytes[..len],
+            header_len,
+        })
+    }
+
+    /// Borrows the validated packet without reparsing.
+    pub fn view(&self) -> Ipv4PacketRef<'_> {
+        Ipv4PacketRef {
+            bytes: self.bytes,
+            header_len: self.header_len,
+        }
+    }
+
+    /// Borrows the payload without exposing structural header fields.
+    pub fn payload_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes[self.header_len..]
+    }
+
+    /// Updates the time to live and repairs the header checksum.
+    pub fn set_ttl(&mut self, ttl: u8) {
+        self.bytes[8] = ttl;
+        self.update_header_checksum();
+    }
+
+    /// Updates the source address and repairs the header checksum.
+    pub fn set_source(&mut self, address: Ipv4Address) {
+        self.bytes[12..16].copy_from_slice(&address.octets());
+        self.update_header_checksum();
+    }
+
+    /// Updates the destination address and repairs the header checksum.
+    pub fn set_destination(&mut self, address: Ipv4Address) {
+        self.bytes[16..20].copy_from_slice(&address.octets());
+        self.update_header_checksum();
+    }
+
+    /// Recomputes the checksum over the complete header, including options.
+    pub fn update_header_checksum(&mut self) {
+        self.bytes[10..12].fill(0);
+        let checksum = ip_lattice_model::checksum::checksum(&self.bytes[..self.header_len], 0);
+        self.bytes[10..12].copy_from_slice(&checksum.to_be_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutable_view_preserves_options_and_padding() {
+        let mut bytes = [0; 32];
+        bytes[0] = 0x46;
+        bytes[3] = 28;
+        bytes[20] = 1;
+        bytes[31] = 99;
+        {
+            let mut packet = Ipv4PacketMut::parse(&mut bytes).unwrap();
+            packet.set_ttl(63);
+            packet.set_source(Ipv4Address::new(192, 0, 2, 1));
+            packet.set_destination(Ipv4Address::new(192, 0, 2, 2));
+            packet.payload_mut().fill(42);
+            let view = packet.view();
+            assert_eq!(view.ttl(), 63);
+            assert_eq!(view.source(), Ipv4Address::new(192, 0, 2, 1));
+            assert_eq!(view.destination(), Ipv4Address::new(192, 0, 2, 2));
+            assert!(view.verify_header_checksum());
+            assert_eq!(view.header()[20], 1);
+            assert_eq!(view.payload(), &[42; 4]);
+        }
+        assert_eq!(bytes[31], 99);
+    }
 
     #[test]
     fn trims_padding_and_options_without_copying() {
