@@ -59,7 +59,23 @@ impl Ipv6Network {
         Self { address, prefix }
     }
 
-    /// Returns the network's address.
+    /// Returns the canonical network address with host bits cleared.
+    pub fn network_address(&self) -> Ipv6Address {
+        let mask = u128::MAX
+            .checked_shl(u32::from(128 - self.prefix.value()))
+            .unwrap_or(0);
+        Ipv6Addr::from(u128::from(self.address.0) & mask).into()
+    }
+
+    /// Tests membership using only the prefix bits.
+    pub fn contains(&self, address: Ipv6Address) -> bool {
+        let mask = u128::MAX
+            .checked_shl(u32::from(128 - self.prefix.value()))
+            .unwrap_or(0);
+        (u128::from(self.address.0) & mask) == (u128::from(address.0) & mask)
+    }
+
+    /// Returns the original address, including any host bits.
     pub const fn address(&self) -> Ipv6Address {
         self.address
     }
@@ -79,6 +95,30 @@ impl fmt::Display for Ipv6Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn membership_matches_prefix_bits_at_every_length() {
+        let address = Ipv6Address::from(Ipv6Addr::from(u128::MAX));
+        for length in 0..=128 {
+            let network = Ipv6Network::new(address, Ipv6PrefixLength::new(length).unwrap());
+            let expected = if length == 0 {
+                0
+            } else {
+                u128::MAX << (128 - length)
+            };
+            assert_eq!(
+                u128::from(Ipv6Addr::from(network.network_address())),
+                expected
+            );
+            assert!(network.contains(address));
+            assert!(network.contains(network.network_address()));
+            if length > 0 {
+                let outside =
+                    Ipv6Address::from(Ipv6Addr::from(expected ^ (1 << (128 - length))));
+                assert!(!network.contains(outside));
+            }
+        }
+    }
     use std::net::Ipv6Addr;
 
     #[test]
