@@ -6,6 +6,7 @@ on:
     paths:
       - 'crates/**'
       - 'benchmarks/**'
+      - 'integration/**'
       - 'Cargo.toml'
       - '.github/workflows/performance.yml'
 jobs:
@@ -19,6 +20,8 @@ jobs:
           toolchain: "1.100"
       - name: Verify release allocation regression
         run: cargo test -p ip-lattice --test allocations --release
+      - name: Verify cross-layer allocation regression
+        run: cargo test --release --manifest-path integration/link-ip/Cargo.toml
       - name: Collect throughput baseline
         shell: bash
         run: |
