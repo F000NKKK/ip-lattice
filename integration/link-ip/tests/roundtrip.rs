@@ -208,3 +208,30 @@ fn pooled_frame_roundtrip<'a, B: AsRef<[u8]> + AsMut<[u8]>>(
     let allocations = COUNT.with(|count| count.replace(None).unwrap());
     assert_eq!(allocations, 0);
 }
+
+#[test]
+fn checksum_borrows_materia_chain_without_allocations() {
+    use ip_lattice::model::checksum::{Checksum, checksum};
+    use mem_materia::{BufferChain, Segment};
+
+    let mut chain = BufferChain::new(9, 3);
+    let first = vec![1, 2, 3];
+    let second = vec![4, 5];
+    let third = vec![6, 7, 8, 9];
+    let pointers = [first.as_ptr(), second.as_ptr(), third.as_ptr()];
+    for owner in [first, second, third] {
+        assert!(chain.push(Segment::new(owner)).is_ok());
+    }
+    let expected = checksum(&[1, 2, 3, 4, 5, 6, 7, 8, 9], u64::MAX);
+    COUNT.with(|count| count.set(Some(0)));
+    let mut stream = Checksum::new(u64::MAX);
+    stream.update_segments(chain.chunks());
+    assert_eq!(stream.finish(), expected);
+    assert_eq!(chain.len(), 9);
+    assert_eq!(chain.segment_count(), 3);
+    for (chunk, pointer) in chain.chunks().zip(pointers) {
+        assert_eq!(chunk.as_ptr(), pointer);
+    }
+    let allocations = COUNT.with(|count| count.replace(None).unwrap());
+    assert_eq!(allocations, 0);
+}
