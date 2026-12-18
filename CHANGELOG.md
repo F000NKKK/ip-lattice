@@ -14,4 +14,22 @@ First release draft (0.1.0).
 - Family dispatch and caller-owned packet storage through the facade.
 - Standalone crate READMEs and a runnable Quick Start, with no socket or runtime setup.
 
+### Changed
+
+- Batched Internet checksum calculation and in-place incremental IPv4
+  checksum updates for TTL and address edits with a valid original checksum.
+- Explicit IPv4/IPv6 parsing entry points for callers with a known envelope
+  family, while retaining structural validation.
+
+### Validation
+
+- Independent checksum reference, Miri ownership tests and a bounded fuzz smoke target.
+- Separate integration tests with published Link Lattice 0.2.0 and
+  Mem Materia 0.5.0 verify that the same slot is returned without allocating,
+  including when parsing rejects a frame or packet.
+- Locked release preflight builds all four crate archives and runs the
+  facade Quick Start from the unpacked archives.
+- Benchmarks distinguish borrowed parsing, checksum verification and the
+  complete in-memory Link/IP/ICMP path.
+
 [Unreleased]: https://github.com/F000NKKK/ip-lattice/commits/main/
