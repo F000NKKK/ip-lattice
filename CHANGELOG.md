@@ -7,6 +7,8 @@ First release draft (0.1.0).
 ### Added
 
 - Borrowed ICMPv4 and ICMPv6 messages with checksum verification and in-place Echo encoding.
+- Typed IPv6 default-router lifetime and preference, including RFC 4191
+  normalization of the reserved Router Advertisement preference.
 - Standalone packet-parse comparison against etherparse and pnet_packet.
 - IPv4/IPv6 addresses, network pairs, prefix lengths and Internet checksum primitives.
 - Borrowed IPv4 and IPv6 packet codecs, including IPv4 fragment metadata and

@@ -1,6 +1,6 @@
 use ip_lattice::{
     ipv6::{self, ExtensionError, Ipv6PacketMut, Ipv6PacketRef, NdpError, icmp::ndp},
-    model::Ipv6Address,
+    model::{Ipv6Address, Ipv6Network, Ipv6PrefixLength},
 };
 
 const LINK_LOCAL: Ipv6Address = Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
@@ -47,6 +47,44 @@ fn validates_received_router_advertisements_in_place() {
         ndp(&packet(&with_bad_option, LINK_LOCAL, ALL_NODES, 255)).unwrap_err(),
         NdpError::Option(ndp::OptionError::ZeroLength)
     );
+}
+
+#[test]
+fn zero_router_lifetime_does_not_withdraw_a_separate_default_route_option() {
+    let mut buffer = [0; 64];
+    let mut ip = Ipv6PacketMut::encode(&mut buffer, 24, LINK_LOCAL, ALL_NODES, 58, 255).unwrap();
+    let payload = ip.payload_mut();
+    let zero_prefix = Ipv6Network::new(UNSPECIFIED, Ipv6PrefixLength::new(0).unwrap());
+    let route = ndp::RouteInformation {
+        network: zero_prefix,
+        preference: ndp::RoutePreference::Low,
+        lifetime: 20,
+    };
+    assert_eq!(
+        ndp::encode_route_information(&mut payload[16..], route),
+        Some(8)
+    );
+    let advertisement = ndp::RouterAdvertisement {
+        current_hop_limit: 64,
+        managed: false,
+        other: false,
+        default_router: None,
+        reachable_time: 0,
+        retrans_timer: 0,
+    };
+    assert!(ndp::encode_message(
+        payload,
+        ndp::MessageFields::RouterAdvertisement(advertisement),
+        LINK_LOCAL,
+        ALL_NODES,
+    ));
+    let parsed = ndp(&buffer).unwrap().unwrap();
+    assert_eq!(parsed.router_advertisement(), Some(advertisement));
+    let mut options = parsed.options();
+    let option = options.next().unwrap().unwrap();
+    assert_eq!(option.bytes().as_ptr(), buffer[56..].as_ptr());
+    assert_eq!(option.route_information(), Some(route));
+    assert!(options.next().is_none());
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! Borrowed Neighbor Discovery options (RFC 4861).
 
+use core::num::NonZeroU16;
+
 /// Structural option errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionError {
@@ -28,7 +30,7 @@ pub struct PrefixInformation {
 
 const ROUTE_INFORMATION_OPTION: u8 = 24;
 
-/// Router preference for equally specific routes (RFC 4191).
+/// Preference among default routers or equally specific routes (RFC 4191).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoutePreference {
     /// Prefer ahead of medium and low.
@@ -460,6 +462,17 @@ pub enum MessageKind {
     Redirect,
 }
 
+/// The default-router service advertised in the Router Advertisement header.
+///
+/// Route Information options, including an explicit `::/0` route, are separate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultRouter {
+    /// Nonzero advertisement lifetime in seconds.
+    pub lifetime: NonZeroU16,
+    /// Relative preference among default routers.
+    pub preference: RoutePreference,
+}
+
 /// Fixed Router Advertisement fields in wire units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouterAdvertisement {
@@ -469,8 +482,8 @@ pub struct RouterAdvertisement {
     pub managed: bool,
     /// Other configuration flag.
     pub other: bool,
-    /// Default router lifetime in seconds.
-    pub router_lifetime: u16,
+    /// Default-router lifetime and preference, absent when the lifetime is zero.
+    pub default_router: Option<DefaultRouter>,
     /// Reachable time in milliseconds.
     pub reachable_time: u32,
     /// Retransmission timer in milliseconds.
@@ -535,7 +548,10 @@ pub fn encode_message(
         MessageFields::RouterAdvertisement(ra) => {
             header[4] = ra.current_hop_limit;
             header[5] = (u8::from(ra.managed) << 7) | (u8::from(ra.other) << 6);
-            header[6..8].copy_from_slice(&ra.router_lifetime.to_be_bytes());
+            if let Some(router) = ra.default_router {
+                header[5] |= router.preference.wire_bits();
+                header[6..8].copy_from_slice(&router.lifetime.get().to_be_bytes());
+            }
             header[8..12].copy_from_slice(&ra.reachable_time.to_be_bytes());
             header[12..16].copy_from_slice(&ra.retrans_timer.to_be_bytes());
         }
@@ -818,7 +834,14 @@ impl<'a> MessageRef<'a> {
             current_hop_limit: bytes[4],
             managed: bytes[5] & 0x80 != 0,
             other: bytes[5] & 0x40 != 0,
-            router_lifetime: u16::from_be_bytes([bytes[6], bytes[7]]),
+            default_router: NonZeroU16::new(u16::from_be_bytes([bytes[6], bytes[7]])).map(
+                |lifetime| DefaultRouter {
+                    lifetime,
+                    // Unlike Route Information, the RA header treats reserved 10 as Medium.
+                    preference: RoutePreference::from_wire(bytes[5])
+                        .unwrap_or(RoutePreference::Medium),
+                },
+            ),
             reachable_time: u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
             retrans_timer: u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
         })
@@ -1017,7 +1040,10 @@ mod tests {
             current_hop_limit: 64,
             managed: true,
             other: false,
-            router_lifetime: 1800,
+            default_router: Some(DefaultRouter {
+                lifetime: NonZeroU16::new(1800).unwrap(),
+                preference: RoutePreference::Medium,
+            }),
             reachable_time: 30000,
             retrans_timer: 1000,
         };
@@ -1184,6 +1210,56 @@ mod tests {
     }
 
     #[test]
+    fn router_advertisement_preference_ignores_zero_lifetime_and_normalizes_reserved_bits() {
+        let address = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+        for lifetime in [0u16, 1, u16::MAX] {
+            for (wire, expected) in [
+                (0x00, RoutePreference::Medium),
+                (0x08, RoutePreference::High),
+                (0x10, RoutePreference::Medium),
+                (0x18, RoutePreference::Low),
+            ] {
+                let mut bytes = [0; 16];
+                bytes[0] = 134;
+                bytes[5] = 0xc0 | wire;
+                bytes[6..8].copy_from_slice(&lifetime.to_be_bytes());
+                let message = MessageRef::parse(&bytes).unwrap();
+                let ra = message.router_advertisement().unwrap();
+                assert!(ra.managed && ra.other);
+                assert_eq!(
+                    ra.default_router,
+                    NonZeroU16::new(lifetime).map(|lifetime| DefaultRouter {
+                        lifetime,
+                        preference: expected,
+                    }),
+                );
+
+                // Starting with all flag bits set ensures absent preferences are cleared.
+                let mut encoded = [0xff; 16];
+                assert!(encode_message(
+                    &mut encoded,
+                    MessageFields::RouterAdvertisement(ra),
+                    address,
+                    address,
+                ));
+                let canonical = if lifetime == 0 || wire == 0x10 {
+                    0
+                } else {
+                    wire
+                };
+                assert_eq!(encoded[5], 0xc0 | canonical);
+                assert_eq!(&encoded[6..8], &lifetime.to_be_bytes());
+                let roundtrip = MessageRef::parse(&encoded).unwrap();
+                assert_eq!(
+                    super::super::message_checksum(roundtrip.bytes(), address, address),
+                    Some(0)
+                );
+                assert_eq!(roundtrip.router_advertisement(), Some(ra));
+            }
+        }
+    }
+
+    #[test]
     fn router_advertisement_fields() {
         let bytes = [
             134, 0, 0, 0, 64, 0xc0, 0x07, 0x08, 0, 0, 0x75, 0x30, 0, 0, 3, 0xe8,
@@ -1195,7 +1271,10 @@ mod tests {
                 current_hop_limit: 64,
                 managed: true,
                 other: true,
-                router_lifetime: 1800,
+                default_router: Some(DefaultRouter {
+                    lifetime: NonZeroU16::new(1800).unwrap(),
+                    preference: RoutePreference::Medium
+                }),
                 reachable_time: 30000,
                 retrans_timer: 1000,
             })

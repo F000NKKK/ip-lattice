@@ -94,7 +94,16 @@ fuzz_target!(|input: &[u8]| {
             current_hop_limit: 64,
             managed: true,
             other: false,
-            router_lifetime: 1800,
+            default_router: core::num::NonZeroU16::new(u16::from_be_bytes([seed[0], seed[1]])).map(
+                |lifetime| ndp::DefaultRouter {
+                    lifetime,
+                    preference: match seed[2] % 3 {
+                        0 => ndp::RoutePreference::High,
+                        1 => ndp::RoutePreference::Medium,
+                        _ => ndp::RoutePreference::Low,
+                    },
+                },
+            ),
             reachable_time: 30000,
             retrans_timer: 1000,
         }), 16),
