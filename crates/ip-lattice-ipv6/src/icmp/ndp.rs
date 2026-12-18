@@ -82,6 +82,32 @@ impl<'a> OptionRef<'a> {
     }
 }
 
+/// Initializes a link-layer address option around existing address bytes.
+/// The supplied slice must include the complete option and any padding.
+/// Only the type and length fields are written.
+pub fn encode_link_layer_address(bytes: &mut [u8], target: bool) -> bool {
+    if bytes.len() < 8 || bytes.len() % 8 != 0 || bytes.len() > 2040 {
+        return false;
+    }
+    bytes[0] = if target { 2 } else { 1 };
+    bytes[1] = (bytes.len() / 8) as u8;
+    true
+}
+
+/// Initializes a Redirected Header option around an existing packet region.
+/// The supplied slice includes the eight-byte header and any wire padding.
+/// The packet region is not modified.
+pub fn encode_redirected_header(bytes: &mut [u8]) -> bool {
+    if bytes.len() < 8 || bytes.len() % 8 != 0 || bytes.len() > 2040 {
+        return false;
+    }
+    let units = (bytes.len() / 8) as u8;
+    bytes[..8].fill(0);
+    bytes[0] = 4;
+    bytes[1] = units;
+    true
+}
+
 /// Encodes an MTU option into the first eight bytes, preserving the tail.
 pub fn encode_mtu(bytes: &mut [u8], mtu: u32) -> bool {
     let Some(option) = bytes.get_mut(..8) else {
@@ -280,6 +306,29 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_options_preserve_existing_data() {
+        let mut bytes = [42; 2048];
+        for len in [0, 7, 9, 2048] {
+            assert!(!encode_link_layer_address(&mut bytes[..len], false));
+            assert!(!encode_redirected_header(&mut bytes[..len]));
+        }
+        assert_eq!(bytes, [42; 2048]);
+        for target in [false, true] {
+            assert!(encode_link_layer_address(&mut bytes[..8], target));
+            let option = Options::new(&bytes[..8]).next().unwrap().unwrap();
+            assert_eq!(option.option_type(), if target { 2 } else { 1 });
+            assert_eq!(option.link_layer_address().unwrap(), &[42; 6]);
+        }
+        assert!(encode_redirected_header(&mut bytes[8..2048]));
+        let option = Options::new(&bytes[8..]).next().unwrap().unwrap();
+        assert_eq!(option.bytes()[1], 255);
+        assert_eq!(&option.bytes()[2..8], &[0; 6]);
+        let quote = option.redirected_packet().unwrap();
+        assert_eq!(quote, &[42; 2032]);
+        assert_eq!(quote.as_ptr(), bytes[16..].as_ptr());
+    }
 
     #[test]
     fn encode_fixed_options_preserves_tail() {
