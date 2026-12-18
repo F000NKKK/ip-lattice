@@ -85,6 +85,50 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
     }
 }
 
+/// Incremental Internet checksum over arbitrarily split byte slices.
+///
+/// Retains at most one pending byte between updates. No allocation or
+/// concatenation is required, and empty updates preserve the pending byte.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Checksum {
+    sum: u64,
+    pending: Option<u8>,
+}
+
+impl Checksum {
+    /// Starts with an unfolded sum of complete 16-bit words.
+    pub const fn new(initial: u64) -> Self {
+        Self {
+            sum: initial,
+            pending: None,
+        }
+    }
+
+    /// Adds the next contiguous logical segment.
+    pub fn update(&mut self, mut bytes: &[u8]) {
+        if let Some(high) = self.pending {
+            let Some((&low, rest)) = bytes.split_first() else {
+                return;
+            };
+            self.sum = sum_words(&[high, low], self.sum);
+            self.pending = None;
+            bytes = rest;
+        }
+        let even = bytes.len() & !1;
+        self.sum = sum_words(&bytes[..even], self.sum);
+        self.pending = bytes.get(even).copied();
+    }
+
+    /// Returns the checksum without consuming or modifying the accumulator.
+    /// A final odd byte is padded with zero only for this calculation.
+    pub fn finish(&self) -> u16 {
+        match self.pending {
+            Some(high) => checksum(&[high], self.sum),
+            None => !fold(self.sum),
+        }
+    }
+}
+
 /// Updates a valid Internet checksum after replacing one aligned 16-bit word.
 /// Implements RFC 1624 equation 3, including the negative-zero boundary.
 /// The caller must supply the original word and a valid original checksum.
@@ -98,6 +142,27 @@ pub fn replace_word(checksum: u16, old: u16, new: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_checksum_matches_every_split() {
+        let data = [0xff, 1, 0, 0x80, 0x42, 0xff, 0, 7, 9];
+        for initial in [0, 1, u64::MAX - 1, u64::MAX] {
+            for length in 0..=data.len() {
+                let bytes = &data[..length];
+                for first in 0..=length {
+                    for second in first..=length {
+                        let mut stream = Checksum::new(initial);
+                        stream.update(&bytes[..first]);
+                        assert_eq!(stream.finish(), checksum(&bytes[..first], initial));
+                        stream.update(&[]);
+                        stream.update(&bytes[first..second]);
+                        stream.update(&bytes[second..]);
+                        assert_eq!(stream.finish(), checksum(bytes, initial));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn end_around_carry_preserves_checksum_for_large_initial_sums() {
