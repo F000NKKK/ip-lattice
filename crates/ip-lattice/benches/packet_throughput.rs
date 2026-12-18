@@ -37,6 +37,20 @@ fn main() {
                 ipv4::Ipv4PacketMut::encode(black_box(&mut bytes), payload, v4, v4, 1, 64).unwrap();
             black_box(ipv4::icmp::encode_echo(packet.payload_mut(), false, 1, 2));
         });
+        measure("ipv4 + icmp decode", size, || {
+            let packet = ipv4::Ipv4PacketRef::parse(black_box(&bytes)).unwrap();
+            let message = packet.icmp().unwrap();
+            black_box(message.echo().unwrap());
+        });
+        measure("icmpv4 verify", size, || {
+            let packet = ipv4::Ipv4PacketRef::parse(black_box(&bytes)).unwrap();
+            black_box(packet.icmp().unwrap().verify_checksum());
+        });
+        measure("ipv4 mutable ttl", size, || {
+            let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
+            packet.set_ttl(black_box(63));
+            black_box(packet.view());
+        });
         measure("checksum", size, || {
             black_box(model::checksum::checksum(black_box(&bytes), 0));
         });
@@ -54,6 +68,19 @@ fn main() {
             let mut packet =
                 ipv6::Ipv6PacketMut::encode(black_box(&mut bytes), payload, v6, v6, 58, 64).unwrap();
             black_box(ipv6::icmp::encode_echo(packet.payload_mut(), false, 1, 2, v6, v6));
+        });
+        measure("ipv6 + icmp decode", size, || {
+            let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
+            black_box(packet.icmp().unwrap().unwrap().echo().unwrap());
+        });
+        measure("icmpv6 verify", size, || {
+            let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
+            black_box(packet.icmp().unwrap().unwrap().verify_checksum(v6, v6));
+        });
+        measure("ipv6 mutable hop limit", size, || {
+            let mut packet = ipv6::Ipv6PacketMut::parse(black_box(&mut bytes)).unwrap();
+            packet.set_hop_limit(black_box(63));
+            black_box(packet.view());
         });
     }
 }
