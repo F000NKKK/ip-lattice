@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "link-ip-integration"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+link-lattice = { version = "=0.2.0", default-features = false }
+ip-lattice = { path = "../../crates/ip-lattice", default-features = false }
