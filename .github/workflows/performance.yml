@@ -1,0 +1,35 @@
+name: Performance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - '.github/workflows/performance.yml'
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - name: Verify release allocation regression
+        run: cargo test -p ip-lattice --test allocations --release
+      - name: Collect throughput baseline
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            rustc -Vv
+            lscpu
+            cargo bench -p ip-lattice --bench packet_throughput
+          } 2>&1 | tee performance.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ip-throughput-${{ github.sha }}
+          path: performance.txt
+          if-no-files-found: warn
