@@ -19,6 +19,17 @@ fuzz_target!(|input: &[u8]| {
         v4[6..8].fill(0);
         v4[9] = 1; // ICMPv4, unfragmented.
         packet_contract::check_packets(&v4);
+        // Exercise all legal IPv4 header lengths without truncating options.
+        let ihl = 5 + input[0] % 11;
+        if v4.len() >= usize::from(ihl) * 4 {
+            v4[0] = 0x40 | ihl;
+            packet_contract::check_packets(&v4);
+            v4[6] = 0x20; // More Fragments.
+            packet_contract::check_packets(&v4);
+            v4[6] = 0;
+            v4[7] = 1; // Nonzero fragment offset.
+            packet_contract::check_packets(&v4);
+        }
     }
     if input.len() >= 40 {
         let mut v6 = input[..input.len().min(40 + usize::from(u16::MAX))].to_vec();
