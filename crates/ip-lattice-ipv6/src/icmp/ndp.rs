@@ -9,6 +9,17 @@ pub enum OptionError {
     ZeroLength,
 }
 
+/// Prefix Information fields in wire units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefixInformation {
+    pub prefix_length: u8,
+    pub on_link: bool,
+    pub autonomous: bool,
+    pub valid_lifetime: u32,
+    pub preferred_lifetime: u32,
+    pub prefix: ip_lattice_model::Ipv6Address,
+}
+
 /// A borrowed NDP option, including its type and length fields.
 #[derive(Debug, Clone, Copy)]
 pub struct OptionRef<'a> {
@@ -40,6 +51,24 @@ impl<'a> OptionRef<'a> {
             return None;
         }
         self.bytes.get(8..)
+    }
+
+    /// Reads an exactly 32-byte Prefix Information option.
+    /// Lifetime policy is separate from structural decoding.
+    pub fn prefix_information(&self) -> Option<PrefixInformation> {
+        let bytes = self.bytes;
+        if self.option_type() != 3 || bytes.len() != 32 || bytes[2] > 128 {
+            return None;
+        }
+        let octets: [u8; 16] = bytes[16..32].try_into().ok()?;
+        Some(PrefixInformation {
+            prefix_length: bytes[2],
+            on_link: bytes[3] & 0x80 != 0,
+            autonomous: bytes[3] & 0x40 != 0,
+            valid_lifetime: u32::from_be_bytes(bytes[4..8].try_into().ok()?),
+            preferred_lifetime: u32::from_be_bytes(bytes[8..12].try_into().ok()?),
+            prefix: std::net::Ipv6Addr::from(octets).into(),
+        })
     }
 
     /// Complete option bytes.
@@ -219,6 +248,30 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefix_information_fields_and_length() {
+        let mut bytes = [0; 32];
+        bytes[..12].copy_from_slice(&[3, 4, 64, 0xc0, 0, 0, 0, 60, 0, 0, 0, 30]);
+        bytes[16..20].copy_from_slice(&[0x20, 1, 0x0d, 0xb8]);
+        let option = Options::new(&bytes).next().unwrap().unwrap();
+        let prefix = option.prefix_information().unwrap();
+        assert_eq!(prefix.prefix_length, 64);
+        assert!(prefix.on_link && prefix.autonomous);
+        assert_eq!(prefix.valid_lifetime, 60);
+        assert_eq!(prefix.preferred_lifetime, 30);
+        assert_eq!(
+            prefix.prefix,
+            ip_lattice_model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0])
+        );
+        bytes[2] = 129;
+        let option = Options::new(&bytes).next().unwrap().unwrap();
+        assert!(option.prefix_information().is_none());
+        bytes[2] = 128;
+        bytes[1] = 3;
+        let option = Options::new(&bytes).next().unwrap().unwrap();
+        assert!(option.prefix_information().is_none());
+    }
 
     #[test]
     fn router_advertisement_fields() {
