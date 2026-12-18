@@ -9,23 +9,27 @@ pub struct Ipv4Address(Ipv4Addr);
 
 impl Ipv4Address {
     /// Creates an address from its four octets in network order.
+    #[inline]
     pub const fn new(a: u8, b: u8, c: u8, d: u8) -> Self {
         Self(Ipv4Addr::new(a, b, c, d))
     }
 
     /// Returns the four octets in network order.
+    #[inline]
     pub const fn octets(&self) -> [u8; 4] {
         self.0.octets()
     }
 }
 
 impl From<Ipv4Addr> for Ipv4Address {
+    #[inline]
     fn from(value: Ipv4Addr) -> Self {
         Self(value)
     }
 }
 
 impl From<Ipv4Address> for Ipv4Addr {
+    #[inline]
     fn from(value: Ipv4Address) -> Self {
         value.0
     }

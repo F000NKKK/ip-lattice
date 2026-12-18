@@ -45,6 +45,7 @@ pub struct Ipv4PacketRef<'a> {
 
 impl<'a> Ipv4PacketRef<'a> {
     /// Validates version and all length fields; ignores trailing link padding.
+    #[inline]
     pub fn parse(bytes: &'a [u8]) -> Result<Self, PacketError> {
         if bytes.len() < MIN_HEADER_LEN {
             return Err(PacketError::Truncated);
@@ -86,11 +87,13 @@ impl<'a> Ipv4PacketRef<'a> {
     }
 
     /// Packet payload, possibly just one fragment.
+    #[inline]
     pub fn payload(&self) -> &'a [u8] {
         &self.bytes[self.header_len..]
     }
 
     /// Source IPv4 address.
+    #[inline]
     pub fn source(&self) -> Ipv4Address {
         Ipv4Address::new(
             self.bytes[12],
@@ -101,6 +104,7 @@ impl<'a> Ipv4PacketRef<'a> {
     }
 
     /// Destination IPv4 address.
+    #[inline]
     pub fn destination(&self) -> Ipv4Address {
         Ipv4Address::new(
             self.bytes[16],
@@ -144,6 +148,7 @@ impl<'a> Ipv4PacketRef<'a> {
     }
 
     /// IP protocol number.
+    #[inline]
     pub fn protocol(&self) -> u8 {
         self.bytes[9]
     }

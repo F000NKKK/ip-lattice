@@ -9,6 +9,7 @@ pub struct Ipv6Address(Ipv6Addr);
 
 impl Ipv6Address {
     /// Creates an address from its eight 16-bit segments in network order.
+    #[inline]
     pub const fn new(segments: [u16; 8]) -> Self {
         Self(Ipv6Addr::new(
             segments[0],
@@ -29,12 +30,14 @@ impl Ipv6Address {
 }
 
 impl From<Ipv6Addr> for Ipv6Address {
+    #[inline]
     fn from(value: Ipv6Addr) -> Self {
         Self(value)
     }
 }
 
 impl From<Ipv6Address> for Ipv6Addr {
+    #[inline]
     fn from(value: Ipv6Address) -> Self {
         value.0
     }

@@ -69,6 +69,7 @@ impl<'a> UpperLayerRef<'a> {
     }
 
     /// Remaining bytes in the original packet. Empty for No Next Header.
+    #[inline]
     pub fn payload(&self) -> &'a [u8] {
         self.payload
     }
@@ -83,6 +84,7 @@ pub struct Ipv6PacketRef<'a> {
 impl<'a> Ipv6PacketRef<'a> {
     /// Validates the fixed header and declared payload length.
     /// Trailing link padding is excluded; jumbograms are not supported.
+    #[inline]
     pub fn parse(bytes: &'a [u8]) -> Result<Self, PacketError> {
         if bytes.len() < HEADER_LEN {
             return Err(PacketError::Truncated);
@@ -127,6 +129,7 @@ impl<'a> Ipv6PacketRef<'a> {
     }
 
     /// Next-header number (not necessarily the transport protocol).
+    #[inline]
     pub fn next_header(&self) -> u8 {
         self.bytes[6]
     }
@@ -199,6 +202,7 @@ impl<'a> Ipv6PacketRef<'a> {
     }
 
     /// Source address.
+    #[inline]
     pub fn source(&self) -> Ipv6Address {
         std::net::Ipv6Addr::from(
             <[u8; 16]>::try_from(&self.bytes[8..24]).expect("validated header"),
@@ -207,6 +211,7 @@ impl<'a> Ipv6PacketRef<'a> {
     }
 
     /// Destination address.
+    #[inline]
     pub fn destination(&self) -> Ipv6Address {
         std::net::Ipv6Addr::from(
             <[u8; 16]>::try_from(&self.bytes[24..40]).expect("validated header"),
