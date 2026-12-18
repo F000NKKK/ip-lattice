@@ -29,6 +29,7 @@ jobs:
           {
             rustc -Vv
             lscpu
+            cargo run --release --manifest-path integration/link-ip/Cargo.toml --example throughput || exit $?
             cargo bench -p ip-lattice --bench packet_throughput || exit $?
             cargo bench -p ip-lattice --bench comparison || exit $?
             cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml || exit $?
