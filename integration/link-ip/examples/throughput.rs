@@ -11,6 +11,7 @@ fn main() {
         ethernet::VlanTag::new(ethernet::EtherType::VLAN, 200).unwrap(),
     ];
     const ITERATIONS: usize = 200_000;
+    // Frame bytes exclude FCS, preamble and inter-frame gap.
     println!("version,tags,frame_bytes,median_ns,min_ns,max_ns,mpps,gbps");
     for version in [4, 6] {
         for depth in 0..=2 {
@@ -29,9 +30,10 @@ fn main() {
                 let mut initial = pool.try_acquire().unwrap();
                 initial.as_mut().fill(0x5a);
                 drop(initial);
-                let mut process = || {
+                let process = || {
                     let lease = pool.try_acquire().unwrap();
                     let mut owner = Buffer::new(lease);
+                    owner.retain(0..size).unwrap();
                     let payload = ethernet::encode_header(
                         owner.as_mut(),
                         MacAddress::new([2; 6]),
