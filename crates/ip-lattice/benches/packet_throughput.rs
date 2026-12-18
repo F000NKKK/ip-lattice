@@ -7,13 +7,18 @@ fn measure(label: &str, size: usize, mut operation: impl FnMut()) {
     for _ in 0..10_000 {
         operation();
     }
-    let start = Instant::now();
-    for _ in 0..ITERATIONS {
-        operation();
+    let mut samples = [0.0_f64; 7];
+    for sample in &mut samples {
+        let start = Instant::now();
+        for _ in 0..ITERATIONS {
+            operation();
+        }
+        *sample = start.elapsed().as_secs_f64() * 1e9 / f64::from(ITERATIONS);
     }
+    samples.sort_by(f64::total_cmp);
     println!(
-        "{label:24} {size:5} bytes {:10.2} ns/op",
-        start.elapsed().as_secs_f64() * 1e9 / f64::from(ITERATIONS)
+        "{label:24} {size:5} bytes median {:10.2} ns/op min {:10.2} max {:10.2}",
+        samples[3], samples[0], samples[6]
     );
 }
 
