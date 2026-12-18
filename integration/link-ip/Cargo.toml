@@ -11,3 +11,7 @@ publish = false
 link-lattice = { version = "=0.2.0", default-features = false }
 ip-lattice = { path = "../../crates/ip-lattice", default-features = false }
 mem-materia = { version = "=0.5.0", default-features = false, features = ["native"] }
+
+[[bench]]
+name = "pipeline"
+harness = false
