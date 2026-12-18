@@ -50,7 +50,23 @@ impl Ipv4Network {
         Self { address, prefix }
     }
 
-    /// Returns the network's address.
+    /// Returns the canonical network address with host bits cleared.
+    pub fn network_address(&self) -> Ipv4Address {
+        let mask = u32::MAX
+            .checked_shl(u32::from(32 - self.prefix.value()))
+            .unwrap_or(0);
+        Ipv4Addr::from(u32::from(self.address.0) & mask).into()
+    }
+
+    /// Tests membership using only the prefix bits.
+    pub fn contains(&self, address: Ipv4Address) -> bool {
+        let mask = u32::MAX
+            .checked_shl(u32::from(32 - self.prefix.value()))
+            .unwrap_or(0);
+        (u32::from(self.address.0) & mask) == (u32::from(address.0) & mask)
+    }
+
+    /// Returns the original address, including any host bits.
     pub const fn address(&self) -> Ipv4Address {
         self.address
     }
@@ -70,6 +86,30 @@ impl fmt::Display for Ipv4Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn membership_matches_prefix_bits_at_every_length() {
+        let address = Ipv4Address::from(Ipv4Addr::from(u32::MAX));
+        for length in 0..=32 {
+            let network = Ipv4Network::new(address, Ipv4PrefixLength::new(length).unwrap());
+            let expected = if length == 0 {
+                0
+            } else {
+                u32::MAX << (32 - length)
+            };
+            assert_eq!(
+                u32::from(Ipv4Addr::from(network.network_address())),
+                expected
+            );
+            assert!(network.contains(address));
+            assert!(network.contains(network.network_address()));
+            if length > 0 {
+                let outside =
+                    Ipv4Address::from(Ipv4Addr::from(expected ^ (1 << (32 - length))));
+                assert!(!network.contains(outside));
+            }
+        }
+    }
     use std::net::Ipv4Addr;
 
     #[test]
