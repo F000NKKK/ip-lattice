@@ -56,6 +56,21 @@ fn main() {
             packet.set_ttl(black_box(63));
             black_box(packet.view());
         });
+        measure("ipv4 incremental ttl", size, || {
+            let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
+            packet.set_ttl_incremental(black_box(63));
+            black_box(packet.view());
+        });
+        measure("ipv4 mutable source", size, || {
+            let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
+            packet.set_source(black_box(v4));
+            black_box(packet.view());
+        });
+        measure("ipv4 incremental source", size, || {
+            let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
+            packet.set_source_incremental(black_box(v4));
+            black_box(packet.view());
+        });
         measure("checksum", size, || {
             black_box(model::checksum::checksum(black_box(&bytes), 0));
         });
