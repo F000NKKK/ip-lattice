@@ -202,6 +202,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parameter_problem_roundtrip() {
+        let mut bytes = [42; 49];
+        for code in 0..=u8::MAX {
+            bytes.fill(42);
+            for pointer in [0, 1, u8::MAX] {
+                let valid = code <= 2;
+                assert_eq!(
+                    encode_parameter_problem(&mut bytes, code, pointer),
+                    valid
+                );
+                if valid {
+                    let message = MessageRef::parse(&bytes).unwrap();
+                    assert_eq!(message.parameter_pointer(), Some(pointer));
+                    assert_eq!(message.code(), code);
+                    assert!(message.verify_checksum());
+                    assert_eq!(message.quoted_packet().unwrap(), &[42; 41]);
+                } else {
+                    assert_eq!(bytes, [42; 49]);
+                }
+            }
+        }
+        assert!(!encode_parameter_problem(&mut bytes[..7], 0, 0));
+        assert_eq!(bytes, [42; 49]);
+    }
+
+    #[test]
     fn destination_unreachable_preserves_quote() {
         let mut bytes = [42; 49];
         for code in 0..=u8::MAX {
