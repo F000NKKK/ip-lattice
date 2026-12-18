@@ -581,6 +581,8 @@ pub enum PacketValidationError {
 /// Validates NDP directly from the enclosing IPv6 packet.
 /// Returns None for other upper-layer protocols or ICMPv6 types.
 /// Effective checksum addresses are explicit for packets with routing headers.
+/// Redirect acceptance also requires the caller to confirm the source is
+/// the current first-hop router; no interface or routing state is consulted.
 pub fn validate_packet<'a>(
     packet: &crate::Ipv6PacketRef<'a>,
     checksum_source: ip_lattice_model::Ipv6Address,
@@ -593,19 +595,21 @@ pub fn validate_packet<'a>(
         return Ok(None);
     }
     let message = MessageRef::parse(upper.payload()).ok_or(PacketValidationError::Header)?;
-    message
-        .validate_envelope(
+    let source_link_layer = message
+        .check_envelope(
             checksum_source,
             checksum_destination,
             packet.hop_limit(),
             false,
         )
         .map_err(PacketValidationError::Validation)?;
+    let source = packet.source();
+    let destination = packet.destination();
     message
-        .validate_addresses(packet.source(), packet.destination())
+        .validate_addresses(source, destination)
         .map_err(PacketValidationError::Validation)?;
     message
-        .validate_dad(packet.source(), packet.destination())
+        .check_dad(source, destination, || Ok(source_link_layer))
         .map_err(PacketValidationError::Validation)?;
     Ok(Some(message))
 }
@@ -623,8 +627,10 @@ pub enum ValidationError {
     Options(OptionError),
     /// A source address violates a message-specific rule.
     SourceAddress,
-    /// A target address is multicast.
+    /// A target address is multicast or is invalid for this Redirect.
     TargetAddress,
+    /// The destination reported in a Redirect is multicast.
+    RedirectDestination,
     /// A solicited advertisement was sent to a multicast destination.
     SolicitedMulticast,
     /// An unspecified-source solicitation includes a source link-layer option.
@@ -680,7 +686,7 @@ impl<'a> MessageRef<'a> {
 
     // The packet-level address checks also need to know about the source
     // link-layer option. Return its presence from the same structural scan.
-    pub(crate) fn check_envelope(
+    fn check_envelope(
         &self,
         source: ip_lattice_model::Ipv6Address,
         destination: ip_lattice_model::Ipv6Address,
@@ -696,6 +702,10 @@ impl<'a> MessageRef<'a> {
         if super::message_checksum(self.bytes, source, destination) != Some(0) {
             return Err(ValidationError::Checksum);
         }
+        self.source_link_layer_present()
+    }
+
+    fn source_link_layer_present(&self) -> Result<bool, ValidationError> {
         let mut source_link_layer = false;
         for option in self.options() {
             source_link_layer |= option.map_err(ValidationError::Options)?.option_type() == 1;
@@ -721,11 +731,18 @@ impl<'a> MessageRef<'a> {
         {
             return Err(ValidationError::SourceAddress);
         }
-        if self
-            .target()
-            .is_some_and(|target| std::net::Ipv6Addr::from(target).is_multicast())
-        {
-            return Err(ValidationError::TargetAddress);
+        if let Some(target) = self.target().map(std::net::Ipv6Addr::from) {
+            if target.is_multicast() {
+                return Err(ValidationError::TargetAddress);
+            }
+            if let Some(redirected) = self.redirect_destination().map(std::net::Ipv6Addr::from) {
+                if redirected.is_multicast() {
+                    return Err(ValidationError::RedirectDestination);
+                }
+                if !target.is_unicast_link_local() && target != redirected {
+                    return Err(ValidationError::TargetAddress);
+                }
+            }
         }
         if destination.is_multicast()
             && self
@@ -743,6 +760,15 @@ impl<'a> MessageRef<'a> {
         &self,
         source: ip_lattice_model::Ipv6Address,
         destination: ip_lattice_model::Ipv6Address,
+    ) -> Result<(), ValidationError> {
+        self.check_dad(source, destination, || self.source_link_layer_present())
+    }
+
+    fn check_dad(
+        &self,
+        source: ip_lattice_model::Ipv6Address,
+        destination: ip_lattice_model::Ipv6Address,
+        source_link_layer: impl FnOnce() -> Result<bool, ValidationError>,
     ) -> Result<(), ValidationError> {
         if !std::net::Ipv6Addr::from(source).is_unspecified() {
             return Ok(());
@@ -766,10 +792,8 @@ impl<'a> MessageRef<'a> {
         } else if self.kind != MessageKind::RouterSolicitation {
             return Err(ValidationError::SourceAddress);
         }
-        for option in self.options() {
-            if option.map_err(ValidationError::Options)?.option_type() == 1 {
-                return Err(ValidationError::UnspecifiedSourceOption);
-            }
+        if source_link_layer()? {
+            return Err(ValidationError::UnspecifiedSourceOption);
         }
         Ok(())
     }
@@ -857,9 +881,14 @@ mod tests {
             destination,
         ));
         let packet = crate::Ipv6PacketRef::parse(bytes).unwrap();
-        let message = validate_packet(&packet, source, destination).unwrap().unwrap();
+        let message = validate_packet(&packet, source, destination)
+            .unwrap()
+            .unwrap();
         assert_eq!(message.bytes().as_ptr(), bytes[40..].as_ptr());
-        assert_eq!(message.options().next().unwrap().unwrap().bytes().as_ptr(), bytes[48..].as_ptr());
+        assert_eq!(
+            message.options().next().unwrap().unwrap().bytes().as_ptr(),
+            bytes[48..].as_ptr()
+        );
         bytes[7] = 254;
         let packet = crate::Ipv6PacketRef::parse(bytes).unwrap();
         assert!(matches!(
@@ -871,7 +900,9 @@ mod tests {
         let packet = crate::Ipv6PacketRef::parse(bytes).unwrap();
         assert!(matches!(
             validate_packet(&packet, source, destination),
-            Err(PacketValidationError::Extension(crate::ExtensionError::Fragmented))
+            Err(PacketValidationError::Extension(
+                crate::ExtensionError::Fragmented
+            ))
         ));
         assert_eq!(&frame[..14], &[0x5a; 14]);
         assert_eq!(&frame[70..], &[0x5a; 16]);

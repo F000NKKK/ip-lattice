@@ -376,3 +376,29 @@ fn route_information_accepts_nonminimal_lengths_and_ignores_unused_prefix_bits()
     option[..4].copy_from_slice(&[24, 3, 129, 0]);
     assert!(decode(&option).is_none());
 }
+
+#[test]
+fn packet_entry_points_agree_on_redirect_and_source_rules() {
+    let checked = |bytes: &[u8]| {
+        let packet = Ipv6PacketRef::parse(bytes).unwrap();
+        ndp::validate_packet(&packet, packet.source(), packet.destination())
+            .is_ok_and(|r| r.is_some())
+    };
+    let mut redirect = [0; 40];
+    redirect[0] = 137;
+    redirect[8..24].copy_from_slice(&std::net::Ipv6Addr::from(LINK_LOCAL).octets());
+    redirect[24..40].copy_from_slice(&std::net::Ipv6Addr::from(GLOBAL).octets());
+    let valid = packet(&redirect, LINK_LOCAL, GLOBAL, 255);
+    assert!(checked(&valid));
+    assert!(ndp(&valid).unwrap().is_some());
+
+    redirect[24..40].copy_from_slice(&std::net::Ipv6Addr::from(ALL_NODES).octets());
+    let invalid = packet(&redirect, LINK_LOCAL, GLOBAL, 255);
+    assert_eq!(ndp(&invalid).unwrap_err(), NdpError::AddressRules);
+    assert!(!checked(&invalid));
+
+    let rs = [133, 0, 0, 0, 0, 0, 0, 0];
+    let invalid = packet(&rs, ALL_NODES, GLOBAL, 255);
+    assert!(!checked(&invalid));
+    assert_eq!(ndp(&invalid).unwrap_err(), NdpError::AddressRules);
+}
