@@ -1,0 +1,109 @@
+//! ICMPv6 common header and in-place echo codec.
+
+use ip_lattice_model::Ipv6Address;
+use ip_lattice_model::checksum::{checksum, sum_words};
+
+/// Computes the ICMPv6 checksum with explicit effective pseudo-header addresses.
+/// Returns None if the message length cannot be represented in the pseudo-header.
+pub fn message_checksum(bytes: &[u8], source: Ipv6Address, destination: Ipv6Address) -> Option<u16> {
+    let length = u32::try_from(bytes.len()).ok()?;
+    let sum = sum_words(&std::net::Ipv6Addr::from(source).octets(), 0);
+    let sum = sum_words(&std::net::Ipv6Addr::from(destination).octets(), sum);
+    let sum = sum_words(&length.to_be_bytes(), sum);
+    let sum = sum_words(&[0, 0, 0, 58], sum);
+    Some(checksum(bytes, sum))
+}
+
+/// Borrowed common ICMPv6 header.
+#[derive(Debug, Clone, Copy)]
+pub struct MessageRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> MessageRef<'a> {
+    /// Validates the common four-byte header.
+    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
+        (bytes.len() >= 4).then_some(Self { bytes })
+    }
+
+    /// Original message bytes.
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// Message type.
+    pub fn message_type(&self) -> u8 {
+        self.bytes[0]
+    }
+
+    /// Message code.
+    pub fn code(&self) -> u8 {
+        self.bytes[1]
+    }
+
+    /// Verifies the checksum using effective source and final destination addresses.
+    pub fn verify_checksum(&self, source: Ipv6Address, destination: Ipv6Address) -> bool {
+        message_checksum(self.bytes, source, destination) == Some(0)
+    }
+
+    /// Returns echo identifier, sequence and borrowed data.
+    pub fn echo(&self) -> Option<(u16, u16, &'a [u8])> {
+        if !matches!(self.message_type(), 128 | 129) || self.code() != 0 {
+            return None;
+        }
+        let header = self.bytes.get(..8)?;
+        Some((
+            u16::from_be_bytes([header[4], header[5]]),
+            u16::from_be_bytes([header[6], header[7]]),
+            &self.bytes[8..],
+        ))
+    }
+}
+
+/// Initializes an echo header in place, preserving existing data.
+/// Invalid lengths leave the buffer unchanged.
+pub fn encode_echo(
+    bytes: &mut [u8],
+    reply: bool,
+    identifier: u16,
+    sequence: u16,
+    source: Ipv6Address,
+    destination: Ipv6Address,
+) -> bool {
+    if u32::try_from(bytes.len()).is_err() {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header[0] = if reply { 129 } else { 128 };
+    header[1..4].fill(0);
+    header[4..6].copy_from_slice(&identifier.to_be_bytes());
+    header[6..8].copy_from_slice(&sequence.to_be_bytes());
+    let value = message_checksum(bytes, source, destination).expect("validated message length");
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Ipv6PacketMut;
+
+    #[test]
+    fn echo_uses_original_ip_storage_and_pseudo_header() {
+        let mut bytes = [42; 56];
+        let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+        let mut ip = Ipv6PacketMut::encode(&mut bytes, 11, source, destination, 58, 64).unwrap();
+        assert!(encode_echo(ip.payload_mut(), false, 1, 2, source, destination));
+        let view = ip.view();
+        let message = view.icmp().unwrap().unwrap();
+        assert!(message.verify_checksum(source, destination));
+        assert!(!message.verify_checksum(source, source));
+        let (id, seq, data) = message.echo().unwrap();
+        assert_eq!((id, seq), (1, 2));
+        assert_eq!(data, &[42; 3]);
+        assert_eq!(data.as_ptr(), view.payload()[8..].as_ptr());
+    }
+}

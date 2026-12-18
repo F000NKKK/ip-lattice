@@ -4,6 +4,8 @@
 
 use ip_lattice_model::Ipv6Address;
 
+pub mod icmp;
+
 /// IPv6 fixed header size.
 pub const HEADER_LEN: usize = 40;
 
@@ -96,6 +98,17 @@ impl<'a> Ipv6PacketRef<'a> {
             .get(..HEADER_LEN + length)
             .ok_or(PacketError::Truncated)?;
         Ok(Self { bytes })
+    }
+
+    /// Locates an ICMPv6 message after supported extension headers.
+    /// Checksum verification requires the effective pseudo-header addresses.
+    pub fn icmp(&self) -> Result<Option<icmp::MessageRef<'a>>, ExtensionError> {
+        let upper = self.upper_layer()?;
+        Ok(if upper.protocol() == 58 {
+            icmp::MessageRef::parse(upper.payload())
+        } else {
+            None
+        })
     }
 
     /// Exact packet without trailing padding.
