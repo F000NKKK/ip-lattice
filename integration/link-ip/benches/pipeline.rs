@@ -3,7 +3,7 @@ use link_lattice::{ethernet, model::MacAddress};
 use mem_materia::{Buffer, native::SlabPool};
 use std::{alloc::Layout, hint::black_box, time::Instant};
 
-fn pipeline<B: AsRef<[u8]> + AsMut<[u8]>>(owner: B, version: u8, size: usize) {
+fn pipeline<B: AsRef<[u8]> + AsMut<[u8]>>(owner: B, version: u8, size: usize, tags: &[ethernet::VlanTag]) {
     let mut owner = Buffer::new(owner);
     owner.retain(0..size).unwrap();
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
@@ -17,15 +17,15 @@ fn pipeline<B: AsRef<[u8]> + AsMut<[u8]>>(owner: B, version: u8, size: usize) {
         owner.as_mut(),
         MacAddress::new([2; 6]),
         MacAddress::new([4; 6]),
-        &[],
+        tags,
         kind,
     )
     .unwrap();
     if version == 4 {
-        let mut ip = ipv4::Ipv4PacketMut::encode(payload, size - 34, v4, v4, 1, 64).unwrap();
+        let mut ip = ipv4::Ipv4PacketMut::encode(payload, size - 34 - tags.len() * 4, v4, v4, 1, 64).unwrap();
         assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
     } else {
-        let mut ip = ipv6::Ipv6PacketMut::encode(payload, size - 54, v6, v6, 58, 64).unwrap();
+        let mut ip = ipv6::Ipv6PacketMut::encode(payload, size - 54 - tags.len() * 4, v6, v6, 58, 64).unwrap();
         assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
     }
     let frame = match ethernet::EthernetFrame::from_owner(owner) {
@@ -35,6 +35,7 @@ fn pipeline<B: AsRef<[u8]> + AsMut<[u8]>>(owner: B, version: u8, size: usize) {
     let view = frame.view().unwrap();
     let inner = view.encapsulated().unwrap();
     assert_eq!(inner.ether_type(), kind);
+    assert_eq!(inner.tags().len(), tags.len());
     if version == 4 {
         let ip = ipv4::Ipv4PacketRef::parse(inner.payload()).unwrap();
         assert!(black_box(ip.verify_header_checksum()));
@@ -72,15 +73,26 @@ fn measure(label: &str, size: usize, mut run: impl FnMut()) {
 
 fn main() {
     println!("Ethernet frame bytes excluding FCS; software processing, not wire throughput");
+    let tags = [
+        ethernet::VlanTag::new(ethernet::EtherType::SERVICE_VLAN, 100).unwrap(),
+        ethernet::VlanTag::new(ethernet::EtherType::VLAN, 200).unwrap(),
+    ];
     for size in [64, 1514, 9014] {
         let pool = SlabPool::new(Layout::from_size_align(size, 64).unwrap(), 1).unwrap();
         for version in [4, 6] {
-            measure(&format!("IPv{version} owned"), size, || {
-                pipeline(pool.try_acquire().unwrap(), black_box(version), size);
-            });
-            measure(&format!("IPv{version} borrowed"), size, || {
-                pipeline(pool.try_borrow().unwrap(), black_box(version), size);
-            });
+            for depth in 0..=2 {
+                let minimum = 14 + depth * 4 + if version == 4 { 20 } else { 40 } + 8;
+                if size < minimum {
+                    continue;
+                }
+                let tags = &tags[2 - depth..];
+                measure(&format!("IPv{version} owned tags={depth}"), size, || {
+                    pipeline(pool.try_acquire().unwrap(), black_box(version), size, tags);
+                });
+                measure(&format!("IPv{version} borrowed tags={depth}"), size, || {
+                    pipeline(pool.try_borrow().unwrap(), black_box(version), size, tags);
+                });
+            }
         }
     }
 }
