@@ -1,8 +1,8 @@
 //! Shared Internet checksum for IP and transport headers and payloads.
 //!
 //! The accumulator accepts an existing sum of complete 16-bit words.
-//! When calling across slices, intermediate boundaries must be even;
-//! pad an odd byte only at the end of the logical checksum region.
+//! When calling [`sum_words`] across slices, intermediate boundaries must
+//! be even. Use [`Checksum`] for arbitrary segment boundaries.
 
 /// Adds `data`, read as big-endian 16-bit words (an odd last byte padded
 /// with zero), to the unfolded one's-complement accumulator `initial`.
@@ -119,6 +119,13 @@ impl Checksum {
         self.pending = bytes.get(even).copied();
     }
 
+    /// Adds borrowed segments in logical order without concatenating them.
+    pub fn update_segments<'a>(&mut self, segments: impl IntoIterator<Item = &'a [u8]>) {
+        for segment in segments {
+            self.update(segment);
+        }
+    }
+
     /// Returns the checksum without consuming or modifying the accumulator.
     /// A final odd byte is padded with zero only for this calculation.
     pub fn finish(&self) -> u16 {
@@ -142,6 +149,19 @@ pub fn replace_word(checksum: u16, old: u16, new: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_checksum_accepts_disjoint_storage() {
+        let first = [1, 2, 3];
+        let second = [4, 5];
+        let third = [6, 7, 8, 9];
+        let mut stream = Checksum::new(u64::MAX);
+        stream.update_segments([first.as_slice(), &[], &second, &third]);
+        assert_eq!(
+            stream.finish(),
+            checksum(&[1, 2, 3, 4, 5, 6, 7, 8, 9], u64::MAX)
+        );
+    }
 
     #[test]
     fn streaming_checksum_matches_every_split() {
