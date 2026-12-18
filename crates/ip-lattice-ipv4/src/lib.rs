@@ -251,11 +251,8 @@ impl<'a> Ipv4PacketMut<'a> {
         let protocol = self.bytes[9];
         let old = u16::from_be_bytes([self.bytes[8], protocol]);
         let new = u16::from_be_bytes([ttl, protocol]);
-        let checksum = ip_lattice_model::checksum::replace_word(
-            self.view().header_checksum(),
-            old,
-            new,
-        );
+        let checksum =
+            ip_lattice_model::checksum::replace_word(self.view().header_checksum(), old, new);
         self.bytes[8] = ttl;
         self.bytes[10..12].copy_from_slice(&checksum.to_be_bytes());
     }
@@ -291,10 +288,8 @@ impl<'a> Ipv4PacketMut<'a> {
         let new = address.octets();
         let mut checksum = self.view().header_checksum();
         for index in [0, 2] {
-            let old = u16::from_be_bytes([
-                self.bytes[offset + index],
-                self.bytes[offset + index + 1],
-            ]);
+            let old =
+                u16::from_be_bytes([self.bytes[offset + index], self.bytes[offset + index + 1]]);
             let word = u16::from_be_bytes([new[index], new[index + 1]]);
             checksum = ip_lattice_model::checksum::replace_word(checksum, old, word);
         }
