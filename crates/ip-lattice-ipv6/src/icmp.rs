@@ -154,6 +154,29 @@ pub fn encode_time_exceeded(
     true
 }
 
+/// Encodes Destination Unreachable in place, preserving the existing quote.
+/// Supports the codes 0 through 6 defined by RFC 4443.
+/// Invalid codes or lengths leave the message unchanged.
+pub fn encode_destination_unreachable(
+    bytes: &mut [u8],
+    code: u8,
+    source: Ipv6Address,
+    destination: Ipv6Address,
+) -> bool {
+    if code > 6 || u32::try_from(bytes.len()).is_err() {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header.fill(0);
+    header[0] = 1;
+    header[1] = code;
+    let value = message_checksum(bytes, source, destination).expect("validated message length");
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
 /// Mutable common ICMP header borrowing caller-owned storage.
 pub struct MessageMut<'a> {
     bytes: &'a mut [u8],
