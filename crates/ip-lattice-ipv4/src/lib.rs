@@ -108,6 +108,31 @@ impl<'a> Ipv4PacketRef<'a> {
         )
     }
 
+    /// Time to live.
+    pub fn ttl(&self) -> u8 {
+        self.bytes[8]
+    }
+
+    /// Identification shared by fragments of a datagram.
+    pub fn identification(&self) -> u16 {
+        u16::from_be_bytes([self.bytes[4], self.bytes[5]])
+    }
+
+    /// Differentiated Services Code Point (six bits).
+    pub fn dscp(&self) -> u8 {
+        self.bytes[1] >> 2
+    }
+
+    /// Explicit Congestion Notification (two bits).
+    pub fn ecn(&self) -> u8 {
+        self.bytes[1] & 3
+    }
+
+    /// Whether fragmentation is prohibited.
+    pub fn dont_fragment(&self) -> bool {
+        self.bytes[6] & 0x40 != 0
+    }
+
     /// IP protocol number.
     pub fn protocol(&self) -> u8 {
         self.bytes[9]
@@ -195,6 +220,24 @@ mod tests {
                 .unwrap()
                 .verify_header_checksum()
         );
+    }
+
+    #[test]
+    fn reads_header_fields_in_network_order() {
+        let mut bytes = [0; 20];
+        bytes[0] = 0x45;
+        bytes[1] = 0xab;
+        bytes[3] = 20;
+        bytes[4..6].copy_from_slice(&0x1234u16.to_be_bytes());
+        bytes[6] = 0x40;
+        bytes[8] = 64;
+        let packet = Ipv4PacketRef::parse(&bytes).unwrap();
+        assert_eq!(packet.dscp(), 42);
+        assert_eq!(packet.ecn(), 3);
+        assert_eq!(packet.identification(), 0x1234);
+        assert_eq!(packet.ttl(), 64);
+        assert!(packet.dont_fragment());
+        assert!(!packet.is_fragmented());
     }
 
     #[test]
