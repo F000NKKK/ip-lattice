@@ -43,6 +43,15 @@ impl<'a> MessageRef<'a> {
         self.bytes.get(8..)
     }
 
+    /// Returns the Parameter Problem pointer for supported codes.
+    pub fn parameter_pointer(&self) -> Option<u8> {
+        if self.message_type() != 12 || self.code() > 2 {
+            return None;
+        }
+        let header = self.bytes.get(..8)?;
+        Some(header[4])
+    }
+
     /// Returns the advertised next-hop MTU for Fragmentation Needed.
     pub fn next_hop_mtu(&self) -> Option<u32> {
         if self.message_type() != 3 || self.code() != 4 {
@@ -127,6 +136,28 @@ pub fn encode_destination_unreachable(bytes: &mut [u8], code: u8) -> bool {
     header.fill(0);
     header[0] = 3;
     header[1] = code;
+    let value = checksum(bytes, 0);
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
+/// Encodes Parameter Problem in place, preserving the existing quote.
+/// Supports base codes 0 through 2. Invalid inputs leave the buffer unchanged.
+pub fn encode_parameter_problem(
+    bytes: &mut [u8],
+    code: u8,
+    pointer: u8,
+) -> bool {
+    if code > 2 {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header.fill(0);
+    header[0] = 12;
+    header[1] = code;
+    header[4] = pointer;
     let value = checksum(bytes, 0);
     bytes[2..4].copy_from_slice(&value.to_be_bytes());
     true
