@@ -1,0 +1,59 @@
+use ip_lattice::{ipv4, ipv6, model};
+use std::hint::black_box;
+use std::time::Instant;
+
+fn measure(label: &str, size: usize, mut operation: impl FnMut()) {
+    const ITERATIONS: u32 = 200_000;
+    for _ in 0..10_000 {
+        operation();
+    }
+    let start = Instant::now();
+    for _ in 0..ITERATIONS {
+        operation();
+    }
+    println!(
+        "{label:24} {size:5} bytes {:10.2} ns/op",
+        start.elapsed().as_secs_f64() * 1e9 / f64::from(ITERATIONS)
+    );
+}
+
+fn main() {
+    let v4 = model::Ipv4Address::new(192, 0, 2, 1);
+    let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+    for size in [64, 1514, 9014] {
+        let mut bytes = vec![0; size];
+        let payload = size - 20;
+        ipv4::Ipv4PacketMut::encode(&mut bytes, payload, v4, v4, 1, 64).unwrap();
+        measure("ipv4 decode", size, || {
+            black_box(ipv4::Ipv4PacketRef::parse(black_box(&bytes)).unwrap());
+        });
+        measure("ipv4 encode", size, || {
+            black_box(
+                ipv4::Ipv4PacketMut::encode(black_box(&mut bytes), payload, v4, v4, 1, 64).unwrap(),
+            );
+        });
+        measure("ipv4 + icmp encode", size, || {
+            let mut packet =
+                ipv4::Ipv4PacketMut::encode(black_box(&mut bytes), payload, v4, v4, 1, 64).unwrap();
+            black_box(ipv4::icmp::encode_echo(packet.payload_mut(), false, 1, 2));
+        });
+        measure("checksum", size, || {
+            black_box(model::checksum::checksum(black_box(&bytes), 0));
+        });
+        let payload = size - 40;
+        ipv6::Ipv6PacketMut::encode(&mut bytes, payload, v6, v6, 58, 64).unwrap();
+        measure("ipv6 decode", size, || {
+            black_box(ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap());
+        });
+        measure("ipv6 encode", size, || {
+            black_box(
+                ipv6::Ipv6PacketMut::encode(black_box(&mut bytes), payload, v6, v6, 58, 64).unwrap(),
+            );
+        });
+        measure("ipv6 + icmp encode", size, || {
+            let mut packet =
+                ipv6::Ipv6PacketMut::encode(black_box(&mut bytes), payload, v6, v6, 58, 64).unwrap();
+            black_box(ipv6::icmp::encode_echo(packet.payload_mut(), false, 1, 2, v6, v6));
+        });
+    }
+}

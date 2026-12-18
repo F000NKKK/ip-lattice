@@ -18,3 +18,7 @@ macos = []
 ip-lattice-model.workspace = true
 ip-lattice-ipv4.workspace = true
 ip-lattice-ipv6.workspace = true
+
+[[bench]]
+name = "packet_throughput"
+harness = false
