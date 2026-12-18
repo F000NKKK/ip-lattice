@@ -73,8 +73,11 @@ impl<'a> MessageRef<'a> {
     }
 
     /// Returns the advertised next-hop MTU for Packet Too Big.
+    ///
+    /// RFC 4443 section 3.2 requires receivers to ignore the Code field.
+    /// This accessor does not verify the checksum or the quoted packet.
     pub fn next_hop_mtu(&self) -> Option<u32> {
-        if self.message_type() != 2 || self.code() != 0 {
+        if self.message_type() != 2 {
             return None;
         }
         let header = self.bytes.get(..8)?;
@@ -382,6 +385,35 @@ mod tests {
         assert!(message.view().verify_checksum(address, address));
         assert_eq!(message.view().bytes().as_ptr(), ptr);
         assert_eq!(message.view().echo().unwrap().2, &[42; 3]);
+    }
+
+    #[test]
+    fn packet_too_big_receivers_ignore_code_but_require_the_mtu_field() {
+        let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+        let mut bytes = [0; 11];
+        bytes[8..].copy_from_slice(&[0x60, 0, 1]);
+        for code in 0..=u8::MAX {
+            assert!(encode_packet_too_big(&mut bytes, 1280, source, destination));
+            assert_eq!(bytes[1], 0);
+            bytes[1] = code;
+            MessageMut::parse(&mut bytes)
+                .unwrap()
+                .update_checksum(source, destination);
+            let message = MessageRef::parse(&bytes).unwrap();
+            assert!(message.verify_checksum(source, destination));
+            assert_eq!(message.next_hop_mtu(), Some(1280), "code {code}");
+            assert_eq!(
+                message.quoted_packet().unwrap().as_ptr(),
+                bytes[8..].as_ptr()
+            );
+            assert!(
+                MessageRef::parse(&bytes[..7])
+                    .unwrap()
+                    .next_hop_mtu()
+                    .is_none()
+            );
+        }
     }
 
     #[test]
