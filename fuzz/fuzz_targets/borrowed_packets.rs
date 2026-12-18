@@ -8,6 +8,16 @@ mod packet_contract;
 fuzz_target!(|input: &[u8]| {
     packet_contract::check_packets(input);
 
+    // Independent 16-bit reference, including odd trailing bytes.
+    let mut sum = 0u64;
+    for word in input.chunks(2) {
+        sum += u64::from(u16::from_be_bytes([word[0], word.get(1).copied().unwrap_or(0)]));
+    }
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    assert_eq!(ip_lattice::model::checksum::checksum(input, 0), !(sum as u16));
+
     // Every successful option must borrow the next contiguous wire region.
     use ip_lattice::ipv6::icmp::ndp;
     let mut offset = 0;
