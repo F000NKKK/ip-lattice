@@ -79,12 +79,12 @@ fn ip_icmp_owner_round_trip_has_no_heap_allocations() {
 fn borrowed_ip_icmp_inside_frame_preserves_storage_and_padding() {
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
     let v6 = model::Ipv6Address::new([0; 8]);
-    for version in [4, 6] {
+    for (version, prefix) in [(4, 14), (4, 18), (4, 22), (6, 14), (6, 18), (6, 22)] {
         // Ethernet-sized prefix and trailing padding are outside the IP region.
-        let mut frame = vec![0x5a; 14 + 128 + 16];
+        let mut frame = vec![0x5a; prefix + 128 + 16];
         let ptr = frame.as_ptr();
         COUNT.with(|count| count.set(Some(0)));
-        let region = &mut frame[14..];
+        let region = &mut frame[prefix..];
         let ip_ptr = region.as_ptr();
         if version == 4 {
             let mut ip = ipv4::Ipv4PacketMut::encode(region, 108, v4, v4, 1, 64).unwrap();
@@ -113,8 +113,8 @@ fn borrowed_ip_icmp_inside_frame_preserves_storage_and_padding() {
         }
         let allocations = COUNT.with(|count| count.replace(None).unwrap());
         assert_eq!(frame.as_ptr(), ptr);
-        assert_eq!(&frame[..14], &[0x5a; 14]);
-        assert_eq!(&frame[142..], &[0x5a; 16]);
+        assert!(frame[..prefix].iter().all(|&byte| byte == 0x5a));
+        assert_eq!(&frame[prefix + 128..], &[0x5a; 16]);
         assert_eq!(allocations, 0);
     }
 }
