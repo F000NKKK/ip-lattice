@@ -77,7 +77,8 @@ fn frame_roundtrip() {
                 let mut ip = ipv6::Ipv6PacketMut::encode(payload, 88, v6, v6, 58, 64).unwrap();
                 assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
             }
-            let mut frame = ethernet::EthernetFrame::from_owner(bytes).unwrap();
+            let owner = mem_materia::Buffer::new(bytes);
+            let mut frame = ethernet::EthernetFrame::from_owner(owner).unwrap();
             {
                 let mut view = frame.view_mut().unwrap();
                 let inner = view.encapsulated_mut().unwrap();
@@ -99,7 +100,8 @@ fn frame_roundtrip() {
                     assert_eq!(message.echo().unwrap().2, &[0x5a; 80]);
                 }
             }
-            let bytes = frame.into_owner();
+            let (bytes, range) = frame.into_owner().into_parts();
+            assert_eq!(range, 0..start + 128 + 16);
             let allocations = COUNT.with(|count| count.replace(None).unwrap());
             assert_eq!(allocations, 0);
             assert_eq!(bytes.as_ptr(), base);
