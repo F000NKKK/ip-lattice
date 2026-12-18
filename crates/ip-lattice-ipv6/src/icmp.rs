@@ -1,5 +1,7 @@
 //! ICMPv6 common header and in-place echo codec.
 
+pub mod ndp;
+
 use ip_lattice_model::Ipv6Address;
 use ip_lattice_model::checksum::{checksum, sum_words};
 
