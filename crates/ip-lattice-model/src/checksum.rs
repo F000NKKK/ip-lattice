@@ -146,6 +146,35 @@ mod tests {
     }
 
     #[test]
+    fn checksum_matches_reference_at_unaligned_frame_offsets() {
+        let mut data = [0u8; 9050];
+        let mut state = 0x1234_5678u32;
+        for byte in &mut data {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *byte = state as u8;
+        }
+        for offset in 0..32 {
+            for length in [0, 1, 7, 8, 9, 63, 64, 65, 1023, 1024, 1025, 1514, 9000, 9014] {
+                let bytes = &data[offset..offset + length];
+                for initial in [0, 1, u64::MAX - 1, u64::MAX] {
+                    let mut reference = initial;
+                    while reference > 0xffff {
+                        reference = (reference & 0xffff) + (reference >> 16);
+                    }
+                    for word in bytes.chunks(2) {
+                        reference +=
+                            u64::from(u16::from_be_bytes([word[0], *word.get(1).unwrap_or(&0)]));
+                        reference = (reference & 0xffff) + (reference >> 16);
+                    }
+                    assert_eq!(checksum(bytes, initial), !(reference as u16));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn incremental_update_matches_full_checksum() {
         assert_eq!(replace_word(0xdd2f, 0x5555, 0x3285), 0);
         let mut bytes = [0x45, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0, 0];
