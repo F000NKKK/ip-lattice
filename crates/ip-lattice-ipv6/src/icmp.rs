@@ -46,6 +46,24 @@ impl<'a> MessageRef<'a> {
         message_checksum(self.bytes, source, destination) == Some(0)
     }
 
+    /// Borrows the quoted original packet from a supported error message.
+    /// The quote may be truncated and is not validated as a complete IP packet.
+    pub fn quoted_packet(&self) -> Option<&'a [u8]> {
+        if !matches!(self.message_type(), 1..=4) {
+            return None;
+        }
+        self.bytes.get(8..)
+    }
+
+    /// Returns the advertised next-hop MTU for Packet Too Big.
+    pub fn next_hop_mtu(&self) -> Option<u32> {
+        if self.message_type() != 2 || self.code() != 0 {
+            return None;
+        }
+        let header = self.bytes.get(..8)?;
+        Some(u32::from_be_bytes([header[4], header[5], header[6], header[7]]))
+    }
+
     /// Returns echo identifier, sequence and borrowed data.
     pub fn echo(&self) -> Option<(u16, u16, &'a [u8])> {
         if !matches!(self.message_type(), 128 | 129) || self.code() != 0 {
@@ -88,6 +106,19 @@ pub fn encode_echo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_quote_borrows_truncated_original_packet() {
+        let bytes = [2, 0, 0, 0, 0, 0, 5, 0, 0x60, 0, 0];
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.next_hop_mtu(), Some(1280));
+        let quote = message.quoted_packet().unwrap();
+        assert_eq!(quote, &bytes[8..]);
+        assert_eq!(quote.as_ptr(), bytes[8..].as_ptr());
+        let short = MessageRef::parse(&bytes[..7]).unwrap();
+        assert!(short.quoted_packet().is_none());
+        assert!(short.next_hop_mtu().is_none());
+    }
     use crate::Ipv6PacketMut;
 
     #[test]
