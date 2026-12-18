@@ -272,6 +272,36 @@ impl<'a> Ipv4PacketMut<'a> {
         self.update_header_checksum();
     }
 
+    /// Updates the source address using a valid existing header checksum.
+    /// Does not update transport-layer checksums.
+    #[inline]
+    pub fn set_source_incremental(&mut self, address: Ipv4Address) {
+        self.replace_address(12, address);
+    }
+
+    /// Updates the destination address using a valid existing header checksum.
+    /// Does not update transport-layer checksums.
+    #[inline]
+    pub fn set_destination_incremental(&mut self, address: Ipv4Address) {
+        self.replace_address(16, address);
+    }
+
+    #[inline]
+    fn replace_address(&mut self, offset: usize, address: Ipv4Address) {
+        let new = address.octets();
+        let mut checksum = self.view().header_checksum();
+        for index in [0, 2] {
+            let old = u16::from_be_bytes([
+                self.bytes[offset + index],
+                self.bytes[offset + index + 1],
+            ]);
+            let word = u16::from_be_bytes([new[index], new[index + 1]]);
+            checksum = ip_lattice_model::checksum::replace_word(checksum, old, word);
+        }
+        self.bytes[offset..offset + 4].copy_from_slice(&new);
+        self.bytes[10..12].copy_from_slice(&checksum.to_be_bytes());
+    }
+
     /// Recomputes the checksum over the complete header, including options.
     pub fn update_header_checksum(&mut self) {
         self.bytes[10..12].fill(0);
@@ -305,6 +335,30 @@ mod tests {
         assert!(view.verify_header_checksum());
         assert_eq!(view.payload(), &[42; 4]);
         assert_eq!(&bytes[24..], &[42; 8]);
+    }
+
+    #[test]
+    fn incremental_addresses_match_full_repair() {
+        let mut bytes = [42; 64];
+        bytes[0] = 0x4f;
+        bytes[2..4].copy_from_slice(&64u16.to_be_bytes());
+        let mut packet = Ipv4PacketMut::parse(&mut bytes).unwrap();
+        packet.update_header_checksum();
+        for address in [
+            Ipv4Address::new(0, 0, 0, 0),
+            Ipv4Address::new(255, 255, 255, 255),
+            Ipv4Address::new(192, 0, 2, 1),
+        ] {
+            packet.set_source_incremental(address);
+            assert_eq!(packet.view().source(), address);
+            assert!(packet.view().verify_header_checksum());
+            packet.set_destination_incremental(address);
+            assert_eq!(packet.view().destination(), address);
+            let incremental = packet.view().header_checksum();
+            packet.update_header_checksum();
+            assert_eq!(packet.view().header_checksum(), incremental);
+            assert_eq!(packet.view().payload(), &[42; 4]);
+        }
     }
 
     #[test]
