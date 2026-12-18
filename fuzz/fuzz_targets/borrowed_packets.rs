@@ -39,6 +39,20 @@ fuzz_target!(|input: &[u8]| {
     let address = ip_lattice::model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
     for (fields, header_len) in [
         (ndp::MessageFields::RouterSolicitation, 8),
+        (ndp::MessageFields::RouterAdvertisement(ndp::RouterAdvertisement {
+            current_hop_limit: 64,
+            managed: true,
+            other: false,
+            router_lifetime: 1800,
+            reachable_time: 30000,
+            retrans_timer: 1000,
+        }), 16),
+        (ndp::MessageFields::NeighborAdvertisement {
+            target: address,
+            router: true,
+            solicited: false,
+            override_flag: true,
+        }, 24),
         (ndp::MessageFields::NeighborSolicitation { target: address }, 24),
         (ndp::MessageFields::Redirect { target: address, destination: address }, 40),
     ] {
@@ -48,6 +62,23 @@ fuzz_target!(|input: &[u8]| {
         assert!(ndp::encode_message(&mut bytes, fields, address, address));
         let message = ndp::MessageRef::parse(&bytes).unwrap();
         assert_eq!(&message.bytes()[header_len..], tail);
+        match fields {
+            ndp::MessageFields::RouterAdvertisement(ra) => {
+                assert_eq!(message.router_advertisement(), Some(ra));
+            }
+            ndp::MessageFields::NeighborAdvertisement { target, router, solicited, override_flag } => {
+                assert_eq!(message.target(), Some(target));
+                assert_eq!(message.neighbor_flags(), Some((router, solicited, override_flag)));
+            }
+            ndp::MessageFields::NeighborSolicitation { target } => {
+                assert_eq!(message.target(), Some(target));
+            }
+            ndp::MessageFields::Redirect { target, destination } => {
+                assert_eq!(message.target(), Some(target));
+                assert_eq!(message.redirect_destination(), Some(destination));
+            }
+            ndp::MessageFields::RouterSolicitation => {}
+        }
         let expected = ndp::Options::new(tail)
             .try_for_each(|option| option.map(|_| ()))
             .map_err(ndp::ValidationError::Options);
