@@ -31,6 +31,19 @@ fuzz_target!(|input: &[u8]| {
         assert_eq!(checksum(&input[boundary..], partial), expected);
     }
 
+    // Arbitrary (including odd) segment boundaries and empty updates.
+    let first = (initial as usize) % (input.len() + 1);
+    let second = first + ((initial >> 32) as usize) % (input.len() - first + 1);
+    for initial in [0, initial, u64::MAX] {
+        let mut stream = ip_lattice::model::checksum::Checksum::new(initial);
+        stream.update(&input[..first]);
+        assert_eq!(stream.finish(), checksum(&input[..first], initial));
+        stream.update(&[]);
+        stream.update(&input[first..second]);
+        stream.update(&input[second..]);
+        assert_eq!(stream.finish(), checksum(input, initial));
+    }
+
     // Keep a nonzero unchanged word so the full checksum and RFC 1624
     // replacement have the same one's-complement zero representation.
     let old = u16::from_be_bytes([seed[0], seed[1]]);
