@@ -21,6 +21,27 @@ impl<'a> OptionRef<'a> {
         self.bytes[0]
     }
 
+    /// Source or target link-layer address region, including wire padding.
+    pub fn link_layer_address(&self) -> Option<&'a [u8]> {
+        matches!(self.option_type(), 1 | 2).then(|| self.data())
+    }
+
+    /// Advertised MTU from an exactly eight-byte MTU option.
+    pub fn mtu(&self) -> Option<u32> {
+        if self.option_type() != 5 || self.bytes.len() != 8 {
+            return None;
+        }
+        Some(u32::from_be_bytes(self.bytes[4..8].try_into().ok()?))
+    }
+
+    /// Borrowed redirected packet region, potentially truncated or padded.
+    pub fn redirected_packet(&self) -> Option<&'a [u8]> {
+        if self.option_type() != 4 {
+            return None;
+        }
+        self.bytes.get(8..)
+    }
+
     /// Complete option bytes.
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
