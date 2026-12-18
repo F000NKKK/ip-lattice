@@ -1,0 +1,86 @@
+use ip_lattice::{ipv4, ipv6, model};
+use link_lattice::{ethernet, model::MacAddress};
+use mem_materia::{Buffer, native::SlabPool};
+use std::{alloc::Layout, hint::black_box, time::Instant};
+
+fn pipeline<B: AsRef<[u8]> + AsMut<[u8]>>(owner: B, version: u8, size: usize) {
+    let mut owner = Buffer::new(owner);
+    owner.retain(0..size).unwrap();
+    let v4 = model::Ipv4Address::new(192, 0, 2, 1);
+    let v6 = model::Ipv6Address::new([0; 8]);
+    let kind = if version == 4 {
+        ethernet::EtherType::IPV4
+    } else {
+        ethernet::EtherType::IPV6
+    };
+    let payload = ethernet::encode_header(
+        owner.as_mut(),
+        MacAddress::new([2; 6]),
+        MacAddress::new([4; 6]),
+        &[],
+        kind,
+    )
+    .unwrap();
+    if version == 4 {
+        let mut ip = ipv4::Ipv4PacketMut::encode(payload, size - 34, v4, v4, 1, 64).unwrap();
+        assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
+    } else {
+        let mut ip = ipv6::Ipv6PacketMut::encode(payload, size - 54, v6, v6, 58, 64).unwrap();
+        assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
+    }
+    let frame = match ethernet::EthernetFrame::from_owner(owner) {
+        Ok(frame) => frame,
+        Err(_) => panic!("invalid encoded frame"),
+    };
+    let view = frame.view().unwrap();
+    let inner = view.encapsulated().unwrap();
+    assert_eq!(inner.ether_type(), kind);
+    if version == 4 {
+        let ip = ipv4::Ipv4PacketRef::parse(inner.payload()).unwrap();
+        assert!(black_box(ip.verify_header_checksum()));
+        assert!(black_box(ip.icmp().unwrap().verify_checksum()));
+    } else {
+        let ip = ipv6::Ipv6PacketRef::parse(inner.payload()).unwrap();
+        assert!(black_box(ip.icmp().unwrap().unwrap().verify_checksum(v6, v6)));
+    }
+    black_box(frame.into_owner());
+}
+
+fn measure(label: &str, size: usize, mut run: impl FnMut()) {
+    const ITERATIONS: usize = 200_000;
+    for _ in 0..10_000 {
+        run();
+    }
+    let mut samples = [0.0; 7];
+    for sample in &mut samples {
+        let start = Instant::now();
+        for _ in 0..ITERATIONS {
+            run();
+        }
+        *sample = start.elapsed().as_secs_f64() * 1e9 / ITERATIONS as f64;
+    }
+    samples.sort_by(f64::total_cmp);
+    let ns = samples[3];
+    println!(
+        "{label:24} {size:5} B: {ns:9.2} ns/frame | {:8.2} Mpps | {:8.2} Gbit/s | min {:.2} max {:.2}",
+        1000.0 / ns,
+        size as f64 * 8.0 / ns,
+        samples[0],
+        samples[6]
+    );
+}
+
+fn main() {
+    println!("Ethernet frame bytes excluding FCS; software processing, not wire throughput");
+    for size in [64, 1514, 9014] {
+        let pool = SlabPool::new(Layout::from_size_align(size, 64).unwrap(), 1).unwrap();
+        for version in [4, 6] {
+            measure(&format!("IPv{version} owned"), size, || {
+                pipeline(pool.try_acquire().unwrap(), black_box(version), size);
+            });
+            measure(&format!("IPv{version} borrowed"), size, || {
+                pipeline(pool.try_borrow().unwrap(), black_box(version), size);
+            });
+        }
+    }
+}
