@@ -314,9 +314,13 @@ pub fn encode_message(
 /// Errors in the common NDP receive envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationError {
+    /// The enclosing IPv6 packet did not have Hop Limit 255.
     HopLimit,
+    /// The packet carried an IPv6 Fragment header.
     Fragmented,
+    /// The ICMPv6 checksum is invalid for the supplied pseudo-header.
     Checksum,
+    /// A structurally invalid option was encountered.
     Options(OptionError),
 }
 
@@ -449,18 +453,43 @@ mod tests {
         let address = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
         let mut bytes = [0; 16];
         assert!(encode_mtu(&mut bytes[8..], 1280));
-        assert!(encode_message(&mut bytes, MessageFields::RouterSolicitation, address, address));
+        assert!(encode_message(
+            &mut bytes,
+            MessageFields::RouterSolicitation,
+            address,
+            address
+        ));
         let message = MessageRef::parse(&bytes).unwrap();
-        assert_eq!(message.validate_envelope(address, address, 255, false), Ok(()));
-        assert_eq!(message.validate_envelope(address, address, 254, false), Err(ValidationError::HopLimit));
-        assert_eq!(message.validate_envelope(address, address, 255, true), Err(ValidationError::Fragmented));
+        assert_eq!(
+            message.validate_envelope(address, address, 255, false),
+            Ok(())
+        );
+        assert_eq!(
+            message.validate_envelope(address, address, 254, false),
+            Err(ValidationError::HopLimit)
+        );
+        assert_eq!(
+            message.validate_envelope(address, address, 255, true),
+            Err(ValidationError::Fragmented)
+        );
         bytes[15] ^= 1;
         let message = MessageRef::parse(&bytes).unwrap();
-        assert_eq!(message.validate_envelope(address, address, 255, false), Err(ValidationError::Checksum));
+        assert_eq!(
+            message.validate_envelope(address, address, 255, false),
+            Err(ValidationError::Checksum)
+        );
         bytes[9] = 0;
-        assert!(encode_message(&mut bytes, MessageFields::RouterSolicitation, address, address));
+        assert!(encode_message(
+            &mut bytes,
+            MessageFields::RouterSolicitation,
+            address,
+            address
+        ));
         let message = MessageRef::parse(&bytes).unwrap();
-        assert_eq!(message.validate_envelope(address, address, 255, false), Err(ValidationError::Options(OptionError::ZeroLength)));
+        assert_eq!(
+            message.validate_envelope(address, address, 255, false),
+            Err(ValidationError::Options(OptionError::ZeroLength))
+        );
     }
 
     #[test]
@@ -476,41 +505,84 @@ mod tests {
             retrans_timer: 1000,
         };
         for (fields, kind, len) in [
-            (MessageFields::RouterSolicitation, MessageKind::RouterSolicitation, 8),
-            (MessageFields::RouterAdvertisement(ra), MessageKind::RouterAdvertisement, 16),
-            (MessageFields::NeighborSolicitation { target: source }, MessageKind::NeighborSolicitation, 24),
-            (MessageFields::NeighborAdvertisement {
-                target: source,
-                router: true,
-                solicited: false,
-                override_flag: true,
-            }, MessageKind::NeighborAdvertisement, 24),
-            (MessageFields::Redirect { target: source, destination }, MessageKind::Redirect, 40),
+            (
+                MessageFields::RouterSolicitation,
+                MessageKind::RouterSolicitation,
+                8,
+            ),
+            (
+                MessageFields::RouterAdvertisement(ra),
+                MessageKind::RouterAdvertisement,
+                16,
+            ),
+            (
+                MessageFields::NeighborSolicitation { target: source },
+                MessageKind::NeighborSolicitation,
+                24,
+            ),
+            (
+                MessageFields::NeighborAdvertisement {
+                    target: source,
+                    router: true,
+                    solicited: false,
+                    override_flag: true,
+                },
+                MessageKind::NeighborAdvertisement,
+                24,
+            ),
+            (
+                MessageFields::Redirect {
+                    target: source,
+                    destination,
+                },
+                MessageKind::Redirect,
+                40,
+            ),
         ] {
             let mut bytes = [42; 56];
             for short in 0..len {
-                assert!(!encode_message(&mut bytes[..short], fields, source, destination));
+                assert!(!encode_message(
+                    &mut bytes[..short],
+                    fields,
+                    source,
+                    destination
+                ));
                 assert_eq!(bytes, [42; 56]);
             }
             assert!(encode_mtu(&mut bytes[len..], 1280));
             let ptr = bytes.as_ptr();
-            assert!(encode_message(&mut bytes[..len + 8], fields, source, destination));
+            assert!(encode_message(
+                &mut bytes[..len + 8],
+                fields,
+                source,
+                destination
+            ));
             let message = MessageRef::parse(&bytes[..len + 8]).unwrap();
             assert_eq!(message.kind(), kind);
             assert_eq!(message.bytes().as_ptr(), ptr);
-            assert_eq!(super::super::message_checksum(message.bytes(), source, destination), Some(0));
+            assert_eq!(
+                super::super::message_checksum(message.bytes(), source, destination),
+                Some(0)
+            );
             let option = message.options().next().unwrap().unwrap();
             assert_eq!(option.mtu(), Some(1280));
             assert_eq!(option.bytes().as_ptr(), bytes[len..].as_ptr());
             match fields {
                 MessageFields::RouterSolicitation => {}
-                MessageFields::RouterAdvertisement(_) => assert_eq!(message.router_advertisement(), Some(ra)),
-                MessageFields::NeighborSolicitation { target } => assert_eq!(message.target(), Some(target)),
+                MessageFields::RouterAdvertisement(_) => {
+                    assert_eq!(message.router_advertisement(), Some(ra))
+                }
+                MessageFields::NeighborSolicitation { target } => {
+                    assert_eq!(message.target(), Some(target))
+                }
                 MessageFields::NeighborAdvertisement { target, .. } => {
                     assert_eq!(message.target(), Some(target));
                     assert_eq!(message.neighbor_flags(), Some((true, false, true)));
                 }
-                MessageFields::Redirect { target, destination } => {
+                MessageFields::Redirect {
+                    target,
+                    destination,
+                } => {
                     assert_eq!(message.target(), Some(target));
                     assert_eq!(message.redirect_destination(), Some(destination));
                 }

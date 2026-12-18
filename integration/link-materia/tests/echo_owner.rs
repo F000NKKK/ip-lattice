@@ -1,5 +1,5 @@
 //! External consumer of published Link and Materia releases.
-use ip_lattice::{IpPacket, ipv4, ipv6, model};
+use ip_lattice::{IpPacket, IpPacketMut, ipv4, ipv6, model};
 use link_lattice::ethernet::{EtherType, EthernetFrame};
 use mem_materia::native::SlabPool;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -46,8 +46,12 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
 fn echo_round_trip_through_link_and_ip_returns_the_original_pool_slot() {
-    let v4 = model::Ipv4Address::new(192, 0, 2, 1);
-    let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+    let v4_source = model::Ipv4Address::new(192, 0, 2, 1);
+    let v4_destination = model::Ipv4Address::new(192, 0, 2, 2);
+    let v6_source = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+    let v6_destination = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+    let mac_source = link_lattice::model::MacAddress::new([2, 0, 0, 0, 0, 1]);
+    let mac_destination = link_lattice::model::MacAddress::new([2, 0, 0, 0, 0, 2]);
     let pool = SlabPool::new(Layout::from_size_align(128, 64).unwrap(), 1).unwrap();
     for (version, offset, header, ether_type) in
         [(4, 14, 20, EtherType::IPV4), (6, 22, 40, EtherType::IPV6)]
@@ -62,22 +66,38 @@ fn echo_round_trip_through_link_and_ip_returns_the_original_pool_slot() {
         } else {
             &[0x88, 0xa8, 0, 17, 0x81, 0, 0, 42, 0x86, 0xdd]
         };
+        bytes[..6].copy_from_slice(&mac_destination.octets());
+        bytes[6..12].copy_from_slice(&mac_source.octets());
         bytes[12..offset].copy_from_slice(link);
         bytes[wire_end - 3..wire_end].copy_from_slice(&[7, 8, 9]);
         if version == 4 {
-            let mut ip =
-                ipv4::Ipv4PacketMut::encode(&mut bytes[offset..], 11, v4, v4, 1, 64).unwrap();
+            let mut ip = ipv4::Ipv4PacketMut::encode(
+                &mut bytes[offset..],
+                11,
+                v4_source,
+                v4_destination,
+                1,
+                64,
+            )
+            .unwrap();
             assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
         } else {
-            let mut ip =
-                ipv6::Ipv6PacketMut::encode(&mut bytes[offset..], 11, v6, v6, 58, 64).unwrap();
+            let mut ip = ipv6::Ipv6PacketMut::encode(
+                &mut bytes[offset..],
+                11,
+                v6_source,
+                v6_destination,
+                58,
+                64,
+            )
+            .unwrap();
             assert!(ipv6::icmp::encode_echo(
                 ip.payload_mut(),
                 false,
                 1,
                 2,
-                v6,
-                v6
+                v6_source,
+                v6_destination
             ));
         }
 
@@ -98,26 +118,50 @@ fn echo_round_trip_through_link_and_ip_returns_the_original_pool_slot() {
                     view.payload_mut().as_ptr(),
                     base.wrapping_add(offset + header)
                 );
-                if version == 4 {
-                    let mut msg = ipv4::icmp::MessageMut::parse(view.payload_mut()).unwrap();
-                    msg.echo_data_mut().unwrap()[0] = 42;
-                    msg.update_checksum();
-                    assert!(msg.view().verify_checksum());
-                    assert_eq!(msg.view().echo().unwrap().2, &[42, 8, 9]);
-                } else {
-                    let mut msg = ipv6::icmp::MessageMut::parse(view.payload_mut()).unwrap();
-                    msg.echo_data_mut().unwrap()[0] = 42;
-                    msg.update_checksum(v6, v6);
-                    assert!(msg.view().verify_checksum(v6, v6));
-                    assert_eq!(msg.view().echo().unwrap().2, &[42, 8, 9]);
+                match view {
+                    IpPacketMut::V4(mut ip) => {
+                        let mut msg = ipv4::icmp::MessageMut::parse(ip.payload_mut()).unwrap();
+                        assert!(msg.reply_to_echo());
+                        ip.set_source_incremental(v4_destination);
+                        ip.set_destination_incremental(v4_source);
+                        let reply = ip.view();
+                        assert_eq!(
+                            (reply.source(), reply.destination()),
+                            (v4_destination, v4_source)
+                        );
+                        assert!(reply.verify_header_checksum());
+                        let message = reply.icmp().unwrap();
+                        assert_eq!(message.message_type(), 0);
+                        assert_eq!(message.echo(), Some((1, 2, &[7, 8, 9][..])));
+                        assert!(message.verify_checksum());
+                    }
+                    IpPacketMut::V6(mut ip) => {
+                        let mut msg = ipv6::icmp::MessageMut::parse(ip.payload_mut()).unwrap();
+                        assert!(msg.reply_to_echo(v6_source, v6_destination));
+                        ip.set_source(v6_destination);
+                        ip.set_destination(v6_source);
+                        let reply = ip.view();
+                        assert_eq!(
+                            (reply.source(), reply.destination()),
+                            (v6_destination, v6_source)
+                        );
+                        let message = reply.icmp().unwrap().unwrap();
+                        assert_eq!(message.message_type(), 129);
+                        assert_eq!(message.echo(), Some((1, 2, &[7, 8, 9][..])));
+                        assert!(message.verify_checksum(v6_destination, v6_source));
+                    }
                 }
             }
             assert_eq!(packet.into_owner().as_ptr(), base.wrapping_add(offset));
+            view.set_destination(mac_source);
+            view.set_source(mac_destination);
         }
         let lease = frame.into_owner();
         let allocations = COUNT.with(|count| count.replace(None).unwrap());
         assert_eq!(allocations, 0);
         assert_eq!(lease.as_ref().as_ptr(), base);
+        assert_eq!(&lease.as_ref()[..6], &mac_source.octets());
+        assert_eq!(&lease.as_ref()[6..12], &mac_destination.octets());
         assert_eq!(&lease.as_ref()[12..offset], link);
         assert_eq!(&lease.as_ref()[wire_end..], &[0xa5; 128][wire_end..]);
         assert!(pool.try_acquire().is_err());
