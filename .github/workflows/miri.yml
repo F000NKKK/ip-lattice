@@ -21,3 +21,7 @@ jobs:
       - run: cargo miri setup
       - name: Check protocol library unit tests
         run: cargo miri test --locked --workspace --all-features --lib
+      - name: Check malformed packet regression under Miri
+        run: cargo miri test --locked -p ip-lattice --test malformed
+      - name: Check allocation and ownership contracts under Miri
+        run: cargo miri test --locked -p ip-lattice --test allocations
