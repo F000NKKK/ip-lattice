@@ -8,22 +8,28 @@ fn measure_three(
     mut buffer: impl FnMut(),
     mut slab: impl FnMut(),
 ) -> [[f64; 7]; 3] {
-    let mut cases: [&mut dyn FnMut(); 3] = [&mut vec, &mut buffer, &mut slab];
-    for case in &mut cases {
-        for _ in 0..10_000 {
+    fn sample(mut case: impl FnMut()) -> f64 {
+        let start = Instant::now();
+        for _ in 0..200_000 {
             case();
         }
+        start.elapsed().as_secs_f64() * 1e9 / 200_000.0
+    }
+
+    for _ in 0..10_000 {
+        vec();
+        buffer();
+        slab();
     }
     let mut samples = [[0.0; 7]; 3];
     for round in 0..7 {
         for offset in 0..3 {
             let index = (round + offset) % 3;
-            let case = &mut cases[index];
-            let start = Instant::now();
-            for _ in 0..200_000 {
-                case();
-            }
-            samples[index][round] = start.elapsed().as_secs_f64() * 1e9 / 200_000.0;
+            samples[index][round] = match index {
+                0 => sample(&mut vec),
+                1 => sample(&mut buffer),
+                _ => sample(&mut slab),
+            };
         }
     }
     for case in &mut samples {
