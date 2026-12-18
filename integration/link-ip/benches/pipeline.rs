@@ -155,7 +155,7 @@ fn lease_lifecycle() {
     }
 }
 
-fn parallel_lifecycle() {
+fn parallel_lifecycle<const OWNED: bool>() {
     use std::sync::Barrier;
     use std::thread;
 
@@ -178,13 +178,21 @@ fn parallel_lifecycle() {
                         let start = &start;
                         handles.push(scope.spawn(move || {
                             for _ in 0..1000 {
-                                drop(black_box(pool.try_borrow().unwrap()));
+                                if OWNED {
+                                    drop(black_box(pool.try_acquire().unwrap()));
+                                } else {
+                                    drop(black_box(pool.try_borrow().unwrap()));
+                                }
                             }
                             ready.wait();
                             start.wait();
                             let began = Instant::now();
                             for _ in 0..ITERATIONS {
-                                drop(black_box(pool.try_borrow().unwrap()));
+                                if OWNED {
+                                    drop(black_box(pool.try_acquire().unwrap()));
+                                } else {
+                                    drop(black_box(pool.try_borrow().unwrap()));
+                                }
                             }
                             began.elapsed().as_secs_f64()
                         }));
@@ -200,7 +208,7 @@ fn parallel_lifecycle() {
             }
             samples.sort_by(f64::total_cmp);
             println!(
-                "parallel borrowed shared={shared} workers={workers}: median {:.2} ns/op aggregate | {:.2} Mops/s | min {:.2} max {:.2}",
+                "parallel owned={OWNED} shared={shared} workers={workers}: median {:.2} ns/op aggregate | {:.2} Mops/s | min {:.2} max {:.2}",
                 samples[3], 1000.0 / samples[3], samples[0], samples[6]
             );
         }
@@ -208,7 +216,8 @@ fn parallel_lifecycle() {
 }
 
 fn main() {
-    parallel_lifecycle();
+    parallel_lifecycle::<false>();
+    parallel_lifecycle::<true>();
     lease_lifecycle();
     checksum_chains();
     println!("Ethernet frame bytes excluding FCS; software processing, not wire throughput");
