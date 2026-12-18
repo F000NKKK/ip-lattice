@@ -12,6 +12,28 @@
 /// carry preserves the folded result even if the 64-bit accumulator overflows,
 /// including when `initial` is close to `u64::MAX`.
 pub fn sum_words(data: &[u8], initial: u64) -> u64 {
+    sum_words_ordered::<false>(data, initial)
+}
+
+fn sum_words_ordered<const NATIVE: bool>(data: &[u8], initial: u64) -> u64 {
+    #[inline]
+    fn word<const NATIVE: bool>(word: [u8; 4]) -> u64 {
+        u64::from(if NATIVE {
+            u32::from_ne_bytes(word)
+        } else {
+            u32::from_be_bytes(word)
+        })
+    }
+
+    #[inline]
+    fn short<const NATIVE: bool>(word: [u8; 2]) -> u64 {
+        u64::from(if NATIVE {
+            u16::from_ne_bytes(word)
+        } else {
+            u16::from_be_bytes(word)
+        })
+    }
+
     let mut acc = initial;
     // Each batch contains at most 256 u32 words, so its independent
     // accumulator cannot overflow. Carry propagation is needed only
@@ -19,21 +41,15 @@ pub fn sum_words(data: &[u8], initial: u64) -> u64 {
     let (quads, remainder) = data.as_chunks::<4>();
     let (batches, quads) = quads.as_chunks::<256>();
     for batch in batches {
-        let partial: u64 = batch
-            .iter()
-            .map(|word| u64::from(u32::from_be_bytes(*word)))
-            .sum();
+        let partial: u64 = batch.iter().map(|value| word::<NATIVE>(*value)).sum();
         let (sum, carry) = acc.overflowing_add(partial);
         acc = sum + u64::from(carry);
     }
-    let partial: u64 = quads
-        .iter()
-        .map(|word| u64::from(u32::from_be_bytes(*word)))
-        .sum();
+    let partial: u64 = quads.iter().map(|value| word::<NATIVE>(*value)).sum();
     let tail = match *remainder {
-        [a, b, c] => u64::from(u16::from_be_bytes([a, b])) + u64::from(u16::from_be_bytes([c, 0])),
-        [a, b] => u64::from(u16::from_be_bytes([a, b])),
-        [a] => u64::from(u16::from_be_bytes([a, 0])),
+        [a, b, c] => short::<NATIVE>([a, b]) + short::<NATIVE>([c, 0]),
+        [a, b] => short::<NATIVE>([a, b]),
+        [a] => short::<NATIVE>([a, 0]),
         _ => 0,
     };
     // The remaining words and tail together fit in the bounded partial sum.
@@ -58,7 +74,15 @@ pub fn fold(mut acc: u64) -> u16 {
 /// the complement of the folded sum. Over data that already carries a
 /// correct checksum (and its pseudo-header in `initial`) it is zero.
 pub fn checksum(data: &[u8], initial: u64) -> u16 {
-    !fold(sum_words(data, initial))
+    if cfg!(target_endian = "little") && data.len() >= 128 {
+        // Swapping each 16-bit word before addition is equivalent to
+        // swapping the folded result. Native loads avoid a byte shuffle
+        // per word; only the initial folded sum and final result are swapped.
+        let initial = u64::from(fold(initial).swap_bytes());
+        !fold(sum_words_ordered::<true>(data, initial)).swap_bytes()
+    } else {
+        !fold(sum_words(data, initial))
+    }
 }
 
 /// Updates a valid Internet checksum after replacing one aligned 16-bit word.
@@ -156,7 +180,9 @@ mod tests {
             *byte = state as u8;
         }
         for offset in 0..32 {
-            for length in [0, 1, 7, 8, 9, 63, 64, 65, 1023, 1024, 1025, 1514, 9000, 9014] {
+            for length in [
+                0, 1, 7, 8, 9, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025, 1514, 9000, 9014,
+            ] {
                 let bytes = &data[offset..offset + length];
                 for initial in [0, 1, u64::MAX - 1, u64::MAX] {
                     let mut reference = initial;
