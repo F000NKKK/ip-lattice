@@ -843,6 +843,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packet_validation_borrows_original_storage() {
+        let source = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+        let destination = ip_lattice_model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 0, 0, 2]);
+        let mut frame = [0x5a; 86];
+        let bytes = &mut frame[14..];
+        crate::Ipv6PacketMut::encode(bytes, 16, source, destination, 58, 255).unwrap();
+        assert!(encode_link_layer_address(&mut bytes[48..56], false));
+        assert!(encode_message(
+            &mut bytes[40..56],
+            MessageFields::RouterSolicitation,
+            source,
+            destination,
+        ));
+        let packet = crate::Ipv6PacketRef::parse(bytes).unwrap();
+        let message = validate_packet(&packet, source, destination).unwrap().unwrap();
+        assert_eq!(message.bytes().as_ptr(), bytes[40..].as_ptr());
+        assert_eq!(message.options().next().unwrap().unwrap().bytes().as_ptr(), bytes[48..].as_ptr());
+        bytes[7] = 254;
+        let packet = crate::Ipv6PacketRef::parse(bytes).unwrap();
+        assert!(matches!(
+            validate_packet(&packet, source, destination),
+            Err(PacketValidationError::Validation(ValidationError::HopLimit))
+        ));
+        bytes[7] = 255;
+        bytes[6] = 44;
+        let packet = crate::Ipv6PacketRef::parse(bytes).unwrap();
+        assert!(matches!(
+            validate_packet(&packet, source, destination),
+            Err(PacketValidationError::Extension(crate::ExtensionError::Fragmented))
+        ));
+        assert_eq!(&frame[..14], &[0x5a; 14]);
+        assert_eq!(&frame[70..], &[0x5a; 16]);
+    }
+
+    #[test]
     fn dad_requires_solicited_node_destination_and_no_source_option() {
         let source = ip_lattice_model::Ipv6Address::new([0; 8]);
         let target =
