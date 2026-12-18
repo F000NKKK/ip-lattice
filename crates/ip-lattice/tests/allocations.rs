@@ -56,7 +56,14 @@ fn ip_icmp_owner_round_trip_has_no_heap_allocations() {
             assert!(ip.view().icmp().unwrap().verify_checksum());
         } else {
             let mut ip = ipv6::Ipv6PacketMut::encode(&mut bytes, 88, v6, v6, 58, 64).unwrap();
-            assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
+            assert!(ipv6::icmp::encode_echo(
+                ip.payload_mut(),
+                false,
+                1,
+                2,
+                v6,
+                v6
+            ));
             assert!(ip.view().icmp().unwrap().unwrap().verify_checksum(v6, v6));
         }
         let mut owner = IpPacket::from_owner(bytes).unwrap();

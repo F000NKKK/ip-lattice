@@ -61,13 +61,22 @@ fn main() {
         });
         measure("ipv6 encode", size, || {
             black_box(
-                ipv6::Ipv6PacketMut::encode(black_box(&mut bytes), payload, v6, v6, 58, 64).unwrap(),
+                ipv6::Ipv6PacketMut::encode(black_box(&mut bytes), payload, v6, v6, 58, 64)
+                    .unwrap(),
             );
         });
         measure("ipv6 + icmp encode", size, || {
             let mut packet =
-                ipv6::Ipv6PacketMut::encode(black_box(&mut bytes), payload, v6, v6, 58, 64).unwrap();
-            black_box(ipv6::icmp::encode_echo(packet.payload_mut(), false, 1, 2, v6, v6));
+                ipv6::Ipv6PacketMut::encode(black_box(&mut bytes), payload, v6, v6, 58, 64)
+                    .unwrap();
+            black_box(ipv6::icmp::encode_echo(
+                packet.payload_mut(),
+                false,
+                1,
+                2,
+                v6,
+                v6,
+            ));
         });
         measure("ipv6 + icmp decode", size, || {
             let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
