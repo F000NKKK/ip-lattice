@@ -4,6 +4,8 @@
 
 use ip_lattice_model::Ipv4Address;
 
+pub mod icmp;
+
 /// Minimum IPv4 header size.
 pub const MIN_HEADER_LEN: usize = 20;
 
@@ -131,6 +133,14 @@ impl<'a> Ipv4PacketRef<'a> {
     /// Whether fragmentation is prohibited.
     pub fn dont_fragment(&self) -> bool {
         self.bytes[6] & 0x40 != 0
+    }
+
+    /// Borrows an ICMPv4 message from a complete, unfragmented IP packet.
+    pub fn icmp(&self) -> Option<icmp::MessageRef<'a>> {
+        if self.protocol() != 1 || self.is_fragmented() {
+            return None;
+        }
+        icmp::MessageRef::parse(self.payload())
     }
 
     /// IP protocol number.

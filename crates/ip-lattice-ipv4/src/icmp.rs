@@ -1,0 +1,103 @@
+//! Borrowed ICMPv4 common header and echo message codec.
+
+use ip_lattice_model::checksum::checksum;
+
+/// Structurally validated common ICMPv4 header.
+#[derive(Debug, Clone, Copy)]
+pub struct MessageRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> MessageRef<'a> {
+    /// Requires the four-byte common header; type-specific validation is separate.
+    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
+        (bytes.len() >= 4).then_some(Self { bytes })
+    }
+
+    /// Complete message in the original buffer.
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// ICMP type number.
+    pub fn message_type(&self) -> u8 {
+        self.bytes[0]
+    }
+
+    /// ICMP code.
+    pub fn code(&self) -> u8 {
+        self.bytes[1]
+    }
+
+    /// Verifies the checksum across the entire message.
+    pub fn verify_checksum(&self) -> bool {
+        checksum(self.bytes, 0) == 0
+    }
+
+    /// Echo identifier, sequence number and borrowed data for valid echo headers.
+    pub fn echo(&self) -> Option<(u16, u16, &'a [u8])> {
+        if !matches!(self.message_type(), 0 | 8) || self.code() != 0 {
+            return None;
+        }
+        let header = self.bytes.get(..8)?;
+        Some((
+            u16::from_be_bytes([header[4], header[5]]),
+            u16::from_be_bytes([header[6], header[7]]),
+            &self.bytes[8..],
+        ))
+    }
+}
+
+/// Initializes an echo header in place, leaving existing echo data untouched.
+/// Returns false without editing if the buffer is shorter than eight bytes.
+pub fn encode_echo(bytes: &mut [u8], reply: bool, identifier: u16, sequence: u16) -> bool {
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header[0] = if reply { 0 } else { 8 };
+    header[1..4].fill(0);
+    header[4..6].copy_from_slice(&identifier.to_be_bytes());
+    header[6..8].copy_from_slice(&sequence.to_be_bytes());
+    let value = checksum(bytes, 0);
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Ipv4PacketMut, Ipv4PacketRef};
+    use ip_lattice_model::Ipv4Address;
+
+    #[test]
+    fn echo_in_ip_storage_without_copying() {
+        let mut bytes = [42; 40];
+        let address = Ipv4Address::new(192, 0, 2, 1);
+        let mut ip = Ipv4PacketMut::encode(&mut bytes, 11, address, address, 1, 64).unwrap();
+        assert!(encode_echo(ip.payload_mut(), false, 1, 2));
+        let view = ip.view();
+        let message = view.icmp().unwrap();
+        assert!(message.verify_checksum());
+        let (id, seq, data) = message.echo().unwrap();
+        assert_eq!((id, seq), (1, 2));
+        assert_eq!(data, &[42; 3]);
+        assert_eq!(data.as_ptr(), view.payload()[8..].as_ptr());
+        bytes[30] ^= 1;
+        assert!(
+            !Ipv4PacketRef::parse(&bytes)
+                .unwrap()
+                .icmp()
+                .unwrap()
+                .verify_checksum()
+        );
+    }
+
+    #[test]
+    fn rejects_short_echo_and_preserves_short_output() {
+        let mut bytes = [8; 7];
+        assert!(!encode_echo(&mut bytes, false, 1, 2));
+        assert_eq!(bytes, [8; 7]);
+        bytes[1] = 0;
+        assert!(MessageRef::parse(&bytes).unwrap().echo().is_none());
+    }
+}
