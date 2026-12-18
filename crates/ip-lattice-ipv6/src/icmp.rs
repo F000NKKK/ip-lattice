@@ -5,7 +5,11 @@ use ip_lattice_model::checksum::{checksum, sum_words};
 
 /// Computes the ICMPv6 checksum with explicit effective pseudo-header addresses.
 /// Returns None if the message length cannot be represented in the pseudo-header.
-pub fn message_checksum(bytes: &[u8], source: Ipv6Address, destination: Ipv6Address) -> Option<u16> {
+pub fn message_checksum(
+    bytes: &[u8],
+    source: Ipv6Address,
+    destination: Ipv6Address,
+) -> Option<u16> {
     let length = u32::try_from(bytes.len()).ok()?;
     let sum = sum_words(&std::net::Ipv6Addr::from(source).octets(), 0);
     let sum = sum_words(&std::net::Ipv6Addr::from(destination).octets(), sum);
@@ -61,7 +65,9 @@ impl<'a> MessageRef<'a> {
             return None;
         }
         let header = self.bytes.get(..8)?;
-        Some(u32::from_be_bytes([header[4], header[5], header[6], header[7]]))
+        Some(u32::from_be_bytes([
+            header[4], header[5], header[6], header[7],
+        ]))
     }
 
     /// Returns echo identifier, sequence and borrowed data.
@@ -154,7 +160,8 @@ impl<'a> MessageMut<'a> {
     /// Recomputes the checksum after editing the message.
     pub fn update_checksum(&mut self, source: Ipv6Address, destination: Ipv6Address) {
         self.bytes[2..4].fill(0);
-        let value = message_checksum(self.bytes, source, destination).expect("validated message length");
+        let value =
+            message_checksum(self.bytes, source, destination).expect("validated message length");
         self.bytes[2..4].copy_from_slice(&value.to_be_bytes());
     }
 }
@@ -167,14 +174,22 @@ mod tests {
     fn encodes_mtu_error_without_moving_quote() {
         let mut bytes = [42; 48];
         let address = Ipv6Address::new([0; 8]);
-        assert!(!encode_packet_too_big(&mut bytes[..7], 1280, address, address));
+        assert!(!encode_packet_too_big(
+            &mut bytes[..7],
+            1280,
+            address,
+            address
+        ));
         assert_eq!(bytes, [42; 48]);
         assert!(encode_packet_too_big(&mut bytes, 1280, address, address));
         let message = MessageRef::parse(&bytes).unwrap();
         assert_eq!(message.next_hop_mtu(), Some(1280));
         assert!(message.verify_checksum(address, address));
         assert_eq!(message.quoted_packet().unwrap(), &[42; 40]);
-        assert_eq!(message.quoted_packet().unwrap().as_ptr(), bytes[8..].as_ptr());
+        assert_eq!(
+            message.quoted_packet().unwrap().as_ptr(),
+            bytes[8..].as_ptr()
+        );
     }
 
     #[test]
@@ -211,7 +226,14 @@ mod tests {
         let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
         let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
         let mut ip = Ipv6PacketMut::encode(&mut bytes, 11, source, destination, 58, 64).unwrap();
-        assert!(encode_echo(ip.payload_mut(), false, 1, 2, source, destination));
+        assert!(encode_echo(
+            ip.payload_mut(),
+            false,
+            1,
+            2,
+            source,
+            destination
+        ));
         let view = ip.view();
         let message = view.icmp().unwrap().unwrap();
         assert!(message.verify_checksum(source, destination));

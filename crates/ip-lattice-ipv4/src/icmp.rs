@@ -83,10 +83,7 @@ pub fn encode_echo(bytes: &mut [u8], reply: bool, identifier: u16, sequence: u16
 
 /// Encodes Fragmentation Needed in place, preserving the existing quoted packet.
 /// Returns false without editing when the message length is invalid.
-pub fn encode_packet_too_big(
-    bytes: &mut [u8],
-    mtu: u16,
-) -> bool {
+pub fn encode_packet_too_big(bytes: &mut [u8], mtu: u16) -> bool {
     let Some(header) = bytes.get_mut(..8) else {
         return false;
     };
@@ -147,7 +144,10 @@ mod tests {
         assert_eq!(message.next_hop_mtu(), Some(1280));
         assert!(message.verify_checksum());
         assert_eq!(message.quoted_packet().unwrap(), &[42; 40]);
-        assert_eq!(message.quoted_packet().unwrap().as_ptr(), bytes[8..].as_ptr());
+        assert_eq!(
+            message.quoted_packet().unwrap().as_ptr(),
+            bytes[8..].as_ptr()
+        );
     }
 
     #[test]
