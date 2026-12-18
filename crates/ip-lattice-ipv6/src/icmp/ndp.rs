@@ -489,6 +489,10 @@ pub enum ValidationError {
     TargetAddress,
     /// A solicited advertisement was sent to a multicast destination.
     SolicitedMulticast,
+    /// An unspecified-source solicitation includes a source link-layer option.
+    UnspecifiedSourceOption,
+    /// A DAD solicitation has an incorrect solicited-node destination.
+    DadDestination,
 }
 
 /// Borrowed NDP message with a validated fixed header.
@@ -588,6 +592,38 @@ impl<'a> MessageRef<'a> {
         Ok(())
     }
 
+    /// Checks unspecified-source solicitation rules (including DAD).
+    /// Call alongside envelope and basic address validation.
+    pub fn validate_dad(
+        &self,
+        source: ip_lattice_model::Ipv6Address,
+        destination: ip_lattice_model::Ipv6Address,
+    ) -> Result<(), ValidationError> {
+        if !std::net::Ipv6Addr::from(source).is_unspecified() {
+            return Ok(());
+        }
+        if self.kind == MessageKind::NeighborSolicitation {
+            let target = std::net::Ipv6Addr::from(self.target().expect("validated target"));
+            let octets = target.octets();
+            let expected = std::net::Ipv6Addr::new(
+                0xff02, 0, 0, 0, 0, 1,
+                0xff00 | u16::from(octets[13]),
+                u16::from_be_bytes([octets[14], octets[15]]),
+            );
+            if std::net::Ipv6Addr::from(destination) != expected {
+                return Err(ValidationError::DadDestination);
+            }
+        } else if self.kind != MessageKind::RouterSolicitation {
+            return Err(ValidationError::SourceAddress);
+        }
+        for option in self.options() {
+            if option.map_err(ValidationError::Options)?.option_type() == 1 {
+                return Err(ValidationError::UnspecifiedSourceOption);
+            }
+        }
+        Ok(())
+    }
+
     /// Message kind.
     pub fn kind(&self) -> MessageKind {
         self.kind
@@ -655,6 +691,21 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dad_requires_solicited_node_destination_and_no_source_option() {
+        let source = ip_lattice_model::Ipv6Address::new([0; 8]);
+        let target = ip_lattice_model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0x1234, 0x5678]);
+        let destination = ip_lattice_model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 1, 0xff34, 0x5678]);
+        let mut bytes = [0; 32];
+        assert!(encode_message(&mut bytes[..24], MessageFields::NeighborSolicitation { target }, source, destination));
+        let message = MessageRef::parse(&bytes[..24]).unwrap();
+        assert_eq!(message.validate_dad(source, destination), Ok(()));
+        assert_eq!(message.validate_dad(source, target), Err(ValidationError::DadDestination));
+        assert!(encode_link_layer_address(&mut bytes[24..], false));
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.validate_dad(source, destination), Err(ValidationError::UnspecifiedSourceOption));
+    }
 
     #[test]
     fn validates_basic_address_rules() {
