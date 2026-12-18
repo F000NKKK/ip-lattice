@@ -125,3 +125,55 @@ fn echo_round_trip_through_link_and_ip_returns_the_original_pool_slot() {
         assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
     }
 }
+
+#[test]
+fn rejected_frames_and_packets_keep_their_pool_slots() {
+    // An undersized frame is returned by the owning constructor.
+    let pool = SlabPool::new(Layout::from_size_align(13, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    lease.as_mut().fill(0xa5);
+    let base = lease.as_ref().as_ptr();
+    COUNT.with(|count| count.set(Some(0)));
+    let Err((_, lease)) = EthernetFrame::from_owner(lease) else {
+        panic!("undersized Ethernet frame must be rejected");
+    };
+    assert_eq!(lease.as_ref().as_ptr(), base);
+    assert_eq!(lease.as_ref(), &[0xa5; 13]);
+    assert!(pool.try_acquire().is_err());
+    drop(lease);
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+
+    // Link accepts this Ethernet envelope, but the explicit IPv4 parser
+    // must reject its IPv6 payload without changing the enclosing frame.
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let original = {
+        let bytes = lease.as_mut();
+        bytes.fill(0xa5);
+        bytes[12..14].copy_from_slice(&[0x08, 0x00]);
+        let addr = model::Ipv6Address::new([0; 8]);
+        ipv6::Ipv6PacketMut::encode(&mut bytes[14..], 0, addr, addr, 59, 64).unwrap();
+        <[u8; 64]>::try_from(&bytes[..]).unwrap()
+    };
+    let base = lease.as_ref().as_ptr();
+    COUNT.with(|count| count.set(Some(0)));
+    let Ok(mut frame) = EthernetFrame::from_owner(lease) else {
+        panic!("valid Ethernet envelope");
+    };
+    {
+        let mut frame_view = frame.view_mut().unwrap();
+        let inner = frame_view.encapsulated_mut_bounded(0).unwrap();
+        assert_eq!(inner.ether_type(), EtherType::IPV4);
+        let payload = inner.into_payload();
+        assert!(ip_lattice::IpPacketMut::parse_v4(&mut *payload).is_err());
+        assert_eq!(payload.as_ptr(), base.wrapping_add(14));
+    }
+    let lease = frame.into_owner();
+    assert_eq!(lease.as_ref().as_ptr(), base);
+    assert_eq!(lease.as_ref(), &original);
+    assert!(pool.try_acquire().is_err());
+    drop(lease);
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+}
