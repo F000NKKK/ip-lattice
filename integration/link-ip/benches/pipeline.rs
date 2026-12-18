@@ -95,6 +95,45 @@ fn checksum_chains() {
             measure(&format!("checksum chain {segment}"), size, || {
                 black_box(run());
             });
+
+            let count = size.div_ceil(segment);
+            let pool = SlabPool::new(Layout::from_size_align(segment, 64).unwrap(), count).unwrap();
+            let mut owned = BufferChain::new(size, count);
+            for chunk in bytes.chunks(segment) {
+                let mut lease = pool.try_acquire().unwrap();
+                lease.as_mut()[..chunk.len()].copy_from_slice(chunk);
+                let mut buffer = Buffer::new(lease);
+                buffer.retain(0..chunk.len()).unwrap();
+                assert!(owned.push(Segment::new(buffer)).is_ok());
+            }
+            let run = || {
+                let mut stream = Checksum::new(0);
+                stream.update_segments(black_box(&owned).chunks());
+                stream.finish()
+            };
+            assert_eq!(run(), expected);
+            measure(&format!("checksum owned {segment}"), size, || {
+                black_box(run());
+            });
+            drop(owned);
+
+            let mut borrowed = BufferChain::new(size, count);
+            for chunk in bytes.chunks(segment) {
+                let mut lease = pool.try_borrow().unwrap();
+                lease.as_mut()[..chunk.len()].copy_from_slice(chunk);
+                let mut buffer = Buffer::new(lease);
+                buffer.retain(0..chunk.len()).unwrap();
+                assert!(borrowed.push(Segment::new(buffer)).is_ok());
+            }
+            let run = || {
+                let mut stream = Checksum::new(0);
+                stream.update_segments(black_box(&borrowed).chunks());
+                stream.finish()
+            };
+            assert_eq!(run(), expected);
+            measure(&format!("checksum borrowed {segment}"), size, || {
+                black_box(run());
+            });
         }
     }
 }
