@@ -99,6 +99,46 @@ impl<'a> IpPacketRef<'a> {
     }
 }
 
+/// A mutable IP packet borrowing the original storage.
+pub enum IpPacketMut<'a> {
+    /// IPv4 packet.
+    V4(ipv4::Ipv4PacketMut<'a>),
+    /// IPv6 packet.
+    V6(ipv6::Ipv6PacketMut<'a>),
+}
+
+impl<'a> IpPacketMut<'a> {
+    /// Validates and dispatches to the family-specific mutable view.
+    pub fn parse(bytes: &'a mut [u8]) -> Result<Self, PacketError> {
+        match bytes.first().ok_or(PacketError::Empty)? >> 4 {
+            4 => ipv4::Ipv4PacketMut::parse(bytes)
+                .map(Self::V4)
+                .map_err(PacketError::V4),
+            6 => ipv6::Ipv6PacketMut::parse(bytes)
+                .map(Self::V6)
+                .map_err(PacketError::V6),
+            version => Err(PacketError::UnsupportedVersion(version)),
+        }
+    }
+
+    /// Borrows the validated base packet without reparsing.
+    pub fn view(&self) -> IpPacketRef<'_> {
+        match self {
+            Self::V4(packet) => IpPacketRef::V4(packet.view()),
+            Self::V6(packet) => IpPacketRef::V6(packet.view()),
+        }
+    }
+
+    /// Borrows the base payload, including IPv6 extension headers.
+    /// Upper-layer checksums are not repaired automatically.
+    pub fn payload_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::V4(packet) => packet.payload_mut(),
+            Self::V6(packet) => packet.payload_mut(),
+        }
+    }
+}
+
 /// IP packet retaining any original byte storage owner.
 ///
 /// This is a structural envelope; checksum validation and reassembly
@@ -125,9 +165,47 @@ impl<B: AsRef<[u8]>> IpPacket<B> {
     }
 }
 
+impl<B: AsRef<[u8]> + AsMut<[u8]>> IpPacket<B> {
+    /// Validates and mutably borrows the owner's current packet range.
+    pub fn view_mut(&mut self) -> Result<IpPacketMut<'_>, PacketError> {
+        IpPacketMut::parse(self.0.as_mut())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutable_owner_dispatch_preserves_storage_and_padding() {
+        for (version, header_len) in [(4, 20), (6, 40)] {
+            let mut bytes = vec![0; header_len + 8];
+            if version == 4 {
+                bytes[0] = 0x45;
+                bytes[3] = 24;
+            } else {
+                bytes[0] = 0x60;
+                bytes[5] = 4;
+                bytes[6] = 17;
+            }
+            bytes[header_len + 7] = 99;
+            let address = bytes.as_ptr();
+            let mut owner = IpPacket::from_owner(bytes).unwrap();
+            {
+                let mut packet = owner.view_mut().unwrap();
+                packet.payload_mut().fill(42);
+                match &mut packet {
+                    IpPacketMut::V4(packet) => packet.set_ttl(63),
+                    IpPacketMut::V6(packet) => packet.set_hop_limit(63),
+                }
+                assert_eq!(packet.view().payload(), &[42; 4]);
+                assert_eq!(packet.view().bytes().as_ptr(), address);
+            }
+            let bytes = owner.into_owner();
+            assert_eq!(bytes.as_ptr(), address);
+            assert_eq!(bytes[header_len + 7], 99);
+        }
+    }
 
     #[test]
     fn both_families_borrow_original_storage_and_exclude_padding() {
