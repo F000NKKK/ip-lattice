@@ -89,111 +89,59 @@ impl<'a> MessageRef<'a> {
 /// Initializes an echo header in place, leaving existing echo data untouched.
 /// Returns false without editing if the buffer is shorter than eight bytes.
 pub fn encode_echo(bytes: &mut [u8], reply: bool, identifier: u16, sequence: u16) -> bool {
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header[0] = if reply { 0 } else { 8 };
-    header[1..4].fill(0);
-    header[4..6].copy_from_slice(&identifier.to_be_bytes());
-    header[6..8].copy_from_slice(&sequence.to_be_bytes());
-    let value = checksum(bytes, 0);
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    let [a, b] = identifier.to_be_bytes();
+    let [c, d] = sequence.to_be_bytes();
+    encode_header(bytes, if reply { 0 } else { 8 }, 0, [a, b, c, d])
 }
 
 /// Encodes Fragmentation Needed in place, preserving the existing quoted packet.
 /// Returns false without editing when the message length is invalid.
 pub fn encode_packet_too_big(bytes: &mut [u8], mtu: u16) -> bool {
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header.fill(0);
-    header[0] = 3;
-    header[1] = 4;
-    header[6..8].copy_from_slice(&mtu.to_be_bytes());
-    let value = checksum(bytes, 0);
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    let [high, low] = mtu.to_be_bytes();
+    encode_header(bytes, 3, 4, [0, 0, high, low])
 }
 
 /// Encodes Time Exceeded in place, preserving the existing quoted packet.
 /// Code 0 denotes TTL expiration; code 1 denotes reassembly timeout.
 /// Invalid codes or short buffers leave the message unchanged.
 pub fn encode_time_exceeded(bytes: &mut [u8], code: u8) -> bool {
-    if code > 1 {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header.fill(0);
-    header[0] = 11;
-    header[1] = code;
-    let value = checksum(bytes, 0);
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    code <= 1 && encode_header(bytes, 11, code, [0; 4])
 }
 
 /// Encodes Destination Unreachable in place, preserving the existing quote.
 /// Code 4 must use [`encode_packet_too_big`] to supply the next-hop MTU.
 /// Invalid codes or lengths leave the message unchanged.
 pub fn encode_destination_unreachable(bytes: &mut [u8], code: u8) -> bool {
-    if code > 15 || code == 4 {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header.fill(0);
-    header[0] = 3;
-    header[1] = code;
-    let value = checksum(bytes, 0);
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    code <= 15 && code != 4 && encode_header(bytes, 3, code, [0; 4])
 }
 
 /// Encodes Parameter Problem in place, preserving the existing quote.
 /// Supports base codes 0 through 2. Invalid inputs leave the buffer unchanged.
-pub fn encode_parameter_problem(
-    bytes: &mut [u8],
-    code: u8,
-    pointer: u8,
-) -> bool {
-    if code > 2 {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header.fill(0);
-    header[0] = 12;
-    header[1] = code;
-    header[4] = pointer;
-    let value = checksum(bytes, 0);
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+pub fn encode_parameter_problem(bytes: &mut [u8], code: u8, pointer: u8) -> bool {
+    code <= 2 && encode_header(bytes, 12, code, [pointer, 0, 0, 0])
 }
 
 /// Encodes Redirect in place, preserving the existing quoted packet.
 /// Supports codes 0 through 3. Routing policy is the caller's responsibility.
-pub fn encode_redirect(
-    bytes: &mut [u8],
-    code: u8,
-    gateway: ip_lattice_model::Ipv4Address,
-) -> bool {
-    if code > 3 {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
+pub fn encode_redirect(bytes: &mut [u8], code: u8, gateway: ip_lattice_model::Ipv4Address) -> bool {
+    code <= 3 && encode_header(bytes, 5, code, gateway.octets())
+}
+
+fn encode_header(bytes: &mut [u8], message_type: u8, code: u8, word: [u8; 4]) -> bool {
+    let Some(header) = bytes.first_chunk_mut::<8>() else {
         return false;
     };
-    header.fill(0);
-    header[0] = 5;
+    header[0] = message_type;
     header[1] = code;
-    header[4..8].copy_from_slice(&gateway.octets());
+    header[4..8].copy_from_slice(&word);
+    update_checksum(bytes);
+    true
+}
+
+fn update_checksum(bytes: &mut [u8]) {
+    bytes[2..4].fill(0);
     let value = checksum(bytes, 0);
     bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
 }
 
 /// Mutable common ICMP header borrowing caller-owned storage.
@@ -224,9 +172,7 @@ impl<'a> MessageMut<'a> {
 
     /// Recomputes the checksum after editing the message.
     pub fn update_checksum(&mut self) {
-        self.bytes[2..4].fill(0);
-        let value = checksum(self.bytes, 0);
-        self.bytes[2..4].copy_from_slice(&value.to_be_bytes());
+        update_checksum(self.bytes);
     }
 }
 
@@ -258,10 +204,7 @@ mod tests {
             bytes.fill(42);
             for pointer in [0, 1, u8::MAX] {
                 let valid = code <= 2;
-                assert_eq!(
-                    encode_parameter_problem(&mut bytes, code, pointer),
-                    valid
-                );
+                assert_eq!(encode_parameter_problem(&mut bytes, code, pointer), valid);
                 if valid {
                     let message = MessageRef::parse(&bytes).unwrap();
                     assert_eq!(message.parameter_pointer(), Some(pointer));
@@ -315,7 +258,10 @@ mod tests {
             assert_eq!(message.code(), code);
             assert!(message.verify_checksum());
             assert_eq!(message.quoted_packet().unwrap(), &[42; 23]);
-            assert_eq!(message.quoted_packet().unwrap().as_ptr(), bytes[8..].as_ptr());
+            assert_eq!(
+                message.quoted_packet().unwrap().as_ptr(),
+                bytes[8..].as_ptr()
+            );
             assert_eq!(&bytes[4..8], &[0; 4]);
         }
     }

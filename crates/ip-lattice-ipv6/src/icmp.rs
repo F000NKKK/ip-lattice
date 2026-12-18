@@ -67,7 +67,9 @@ impl<'a> MessageRef<'a> {
             return None;
         }
         let header = self.bytes.get(..8)?;
-        Some(u32::from_be_bytes([header[4], header[5], header[6], header[7]]))
+        Some(u32::from_be_bytes([
+            header[4], header[5], header[6], header[7],
+        ]))
     }
 
     /// Returns the advertised next-hop MTU for Packet Too Big.
@@ -105,19 +107,16 @@ pub fn encode_echo(
     source: Ipv6Address,
     destination: Ipv6Address,
 ) -> bool {
-    if u32::try_from(bytes.len()).is_err() {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header[0] = if reply { 129 } else { 128 };
-    header[1..4].fill(0);
-    header[4..6].copy_from_slice(&identifier.to_be_bytes());
-    header[6..8].copy_from_slice(&sequence.to_be_bytes());
-    let value = message_checksum(bytes, source, destination).expect("validated message length");
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    let [a, b] = identifier.to_be_bytes();
+    let [c, d] = sequence.to_be_bytes();
+    encode_header(
+        bytes,
+        if reply { 129 } else { 128 },
+        0,
+        [a, b, c, d],
+        source,
+        destination,
+    )
 }
 
 /// Encodes Packet Too Big in place, preserving the existing quoted packet.
@@ -128,18 +127,7 @@ pub fn encode_packet_too_big(
     source: Ipv6Address,
     destination: Ipv6Address,
 ) -> bool {
-    if u32::try_from(bytes.len()).is_err() {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header.fill(0);
-    header[0] = 2;
-    header[4..8].copy_from_slice(&mtu.to_be_bytes());
-    let value = message_checksum(bytes, source, destination).expect("validated message length");
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    encode_header(bytes, 2, 0, mtu.to_be_bytes(), source, destination)
 }
 
 /// Encodes Time Exceeded in place, preserving the existing quoted packet.
@@ -151,18 +139,7 @@ pub fn encode_time_exceeded(
     source: Ipv6Address,
     destination: Ipv6Address,
 ) -> bool {
-    if code > 1 || u32::try_from(bytes.len()).is_err() {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header.fill(0);
-    header[0] = 3;
-    header[1] = code;
-    let value = message_checksum(bytes, source, destination).expect("validated message length");
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    code <= 1 && encode_header(bytes, 3, code, [0; 4], source, destination)
 }
 
 /// Encodes Destination Unreachable in place, preserving the existing quote.
@@ -174,18 +151,7 @@ pub fn encode_destination_unreachable(
     source: Ipv6Address,
     destination: Ipv6Address,
 ) -> bool {
-    if code > 6 || u32::try_from(bytes.len()).is_err() {
-        return false;
-    }
-    let Some(header) = bytes.get_mut(..8) else {
-        return false;
-    };
-    header.fill(0);
-    header[0] = 1;
-    header[1] = code;
-    let value = message_checksum(bytes, source, destination).expect("validated message length");
-    bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
+    code <= 6 && encode_header(bytes, 1, code, [0; 4], source, destination)
 }
 
 /// Encodes Parameter Problem in place, preserving the existing quote.
@@ -197,19 +163,34 @@ pub fn encode_parameter_problem(
     source: Ipv6Address,
     destination: Ipv6Address,
 ) -> bool {
-    if code > 2 || u32::try_from(bytes.len()).is_err() {
+    code <= 2 && encode_header(bytes, 4, code, pointer.to_be_bytes(), source, destination)
+}
+
+fn encode_header(
+    bytes: &mut [u8],
+    message_type: u8,
+    code: u8,
+    word: [u8; 4],
+    source: Ipv6Address,
+    destination: Ipv6Address,
+) -> bool {
+    if u32::try_from(bytes.len()).is_err() {
         return false;
     }
-    let Some(header) = bytes.get_mut(..8) else {
+    let Some(header) = bytes.first_chunk_mut::<8>() else {
         return false;
     };
-    header.fill(0);
-    header[0] = 4;
+    header[0] = message_type;
     header[1] = code;
-    header[4..8].copy_from_slice(&pointer.to_be_bytes());
+    header[4..8].copy_from_slice(&word);
+    update_checksum(bytes, source, destination);
+    true
+}
+
+fn update_checksum(bytes: &mut [u8], source: Ipv6Address, destination: Ipv6Address) {
+    bytes[2..4].fill(0);
     let value = message_checksum(bytes, source, destination).expect("validated message length");
     bytes[2..4].copy_from_slice(&value.to_be_bytes());
-    true
 }
 
 /// Mutable common ICMP header borrowing caller-owned storage.
@@ -240,10 +221,7 @@ impl<'a> MessageMut<'a> {
 
     /// Recomputes the checksum after editing the message.
     pub fn update_checksum(&mut self, source: Ipv6Address, destination: Ipv6Address) {
-        self.bytes[2..4].fill(0);
-        let value =
-            message_checksum(self.bytes, source, destination).expect("validated message length");
-        self.bytes[2..4].copy_from_slice(&value.to_be_bytes());
+        update_checksum(self.bytes, source, destination);
     }
 }
 
@@ -274,7 +252,13 @@ mod tests {
                 }
             }
         }
-        assert!(!encode_parameter_problem(&mut bytes[..7], 0, 0, address, address));
+        assert!(!encode_parameter_problem(
+            &mut bytes[..7],
+            0,
+            0,
+            address,
+            address
+        ));
         assert_eq!(bytes, [42; 49]);
     }
 
@@ -285,7 +269,10 @@ mod tests {
         for code in 0..=u8::MAX {
             bytes.fill(42);
             let valid = code <= 6;
-            assert_eq!(encode_destination_unreachable(&mut bytes, code, address, address), valid);
+            assert_eq!(
+                encode_destination_unreachable(&mut bytes, code, address, address),
+                valid
+            );
             if valid {
                 let message = MessageRef::parse(&bytes).unwrap();
                 assert_eq!(message.message_type(), 1);
@@ -300,7 +287,12 @@ mod tests {
                 assert_eq!(bytes, [42; 49]);
             }
         }
-        assert!(!encode_destination_unreachable(&mut bytes[..7], 0, address, address));
+        assert!(!encode_destination_unreachable(
+            &mut bytes[..7],
+            0,
+            address,
+            address
+        ));
         assert_eq!(bytes, [42; 49]);
     }
 
@@ -310,7 +302,12 @@ mod tests {
         let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
         let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
         assert!(!encode_time_exceeded(&mut bytes, 2, source, destination));
-        assert!(!encode_time_exceeded(&mut bytes[..7], 0, source, destination));
+        assert!(!encode_time_exceeded(
+            &mut bytes[..7],
+            0,
+            source,
+            destination
+        ));
         assert_eq!(bytes, [42; 49]);
         for code in 0..=1 {
             assert!(encode_time_exceeded(&mut bytes, code, source, destination));
