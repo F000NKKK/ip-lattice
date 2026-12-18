@@ -103,6 +103,28 @@ pub fn encode_echo(
     true
 }
 
+/// Encodes Packet Too Big in place, preserving the existing quoted packet.
+/// Returns false without editing when the message length is invalid.
+pub fn encode_packet_too_big(
+    bytes: &mut [u8],
+    mtu: u32,
+    source: Ipv6Address,
+    destination: Ipv6Address,
+) -> bool {
+    if u32::try_from(bytes.len()).is_err() {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header.fill(0);
+    header[0] = 2;
+    header[4..8].copy_from_slice(&mtu.to_be_bytes());
+    let value = message_checksum(bytes, source, destination).expect("validated message length");
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
 /// Mutable common ICMP header borrowing caller-owned storage.
 pub struct MessageMut<'a> {
     bytes: &'a mut [u8],
@@ -140,6 +162,20 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_mtu_error_without_moving_quote() {
+        let mut bytes = [42; 48];
+        let address = Ipv6Address::new([0; 8]);
+        assert!(!encode_packet_too_big(&mut bytes[..7], 1280, address, address));
+        assert_eq!(bytes, [42; 48]);
+        assert!(encode_packet_too_big(&mut bytes, 1280, address, address));
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.next_hop_mtu(), Some(1280));
+        assert!(message.verify_checksum(address, address));
+        assert_eq!(message.quoted_packet().unwrap(), &[42; 40]);
+        assert_eq!(message.quoted_packet().unwrap().as_ptr(), bytes[8..].as_ptr());
+    }
 
     #[test]
     fn mutable_echo_repairs_checksum_without_copying() {
