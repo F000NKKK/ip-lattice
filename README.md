@@ -1,52 +1,84 @@
 <div align="center">
 
-<a id="top"></a>
+# IP Lattice
 
-# 🌍 IP Lattice
+Portable, zero-copy IPv4 and IPv6 packet codecs
 
-### Canonical IP models and zero-copy packet views
-
+[![crates.io](https://img.shields.io/crates/v/ip-lattice.svg)](https://crates.io/crates/ip-lattice)
+[![docs.rs](https://docs.rs/ip-lattice/badge.svg)](https://docs.rs/ip-lattice)
+[![Downloads](https://img.shields.io/crates/d/ip-lattice.svg)](https://crates.io/crates/ip-lattice)
 [![CI](https://github.com/F000NKKK/ip-lattice/actions/workflows/ci.yml/badge.svg)](https://github.com/F000NKKK/ip-lattice/actions/workflows/ci.yml)
-[![License: MPL 2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](Cargo.toml)
+[![Rust 1.100+](https://img.shields.io/badge/Rust-1.100%2B-orange.svg)](Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
-🇺🇸 **English** | 🇷🇺 [Русский](README.ru.md)
-
-[Architecture](ARCHITECTURE.md) • [Source](crates/) • [Development](#-development)
+**English** · [Русский](README.ru.md)
 
 </div>
 
----
+## Overview
 
-## 📖 Overview
+IP Lattice owns the Internet layer's address and packet types. Feed it an IP
+packet already stripped of the Ethernet or tunnel framing. No sockets,
+native packet providers, or async runtime are pulled in.
 
-Canonical IPv4/IPv6 address and network types and independent borrowed packet codecs.
+| Crate | Responsibility |
+| --- | --- |
+| [`ip-lattice`](crates/ip-lattice/) | Family dispatch and generic ownership |
+| [`ip-lattice-model`](crates/ip-lattice-model/) | Addresses, prefixes, address/prefix pairs, Internet checksum primitives |
+| [`ip-lattice-ipv4`](crates/ip-lattice-ipv4/) | Borrowed IPv4 packet view and fragment metadata |
+| [`ip-lattice-ipv6`](crates/ip-lattice-ipv6/) | Borrowed IPv6 packet view and checked extension traversal |
 
-| Capability | Current scope |
-|---|---|
-| IPv4 / IPv6 | Addresses, prefixes, networks, structural validation |
-| Unified dispatch | `IpPacketRef` selects the address family |
-| IPv6 extensions | Bounded traversal of supported extension headers |
-| Ownership | Payload slices borrow the original allocation |
+ICMPv4 and ICMPv6 provide borrowed message views and in-place Echo encoding.
+Release 0.1.0 is not published yet.
+Fragment reassembly, IPv6 jumbograms, and network policy are outside this scope.
+A successful IP parse is structural validation, not automatic checksum
+verification. IPv6 extension traversal does not interpret opaque upper layers.
 
-Shared Internet checksum primitives are available in `model::checksum`;
-automatic checksum verification, fragment reassembly, ICMP and native packet providers are not implemented. Fragmented IPv6 transport decoding is rejected; opaque upper-layer protocols remain opaque.
+## Quick Start
 
-## 🧩 Architecture
-
-Shared IP model, independent IPv4 and IPv6 codecs and a thin facade. No runtime is required.
-
-## 🎓 Usage
-
-`ip_lattice::IpPacketRef::parse(&bytes)` returns a borrowed packet with source, destination and payload accessors.
-`IpPacket::from_owner(owner)` retains arbitrary packet storage, provides the
-same borrowed view and returns the original owner even on validation failure.
-
-## 🛠️ Development
+Rust 1.100 or later (edition 2024). In an existing Cargo project, use the
+Git dependency before the first release:
 
 ```sh
-cargo check --workspace
-cargo test --workspace
+cargo add ip-lattice --git https://github.com/F000NKKK/ip-lattice.git
 ```
 
-See the architecture and repository CI for the supported feature matrix.
+After publication, use `cargo add ip-lattice@0.1.0` instead. Registry badges may
+show no data before then.
+
+Put this example in `src/main.rs` and run `cargo run`:
+
+```rust
+use ip_lattice::{IpPacket, IpPacketRef, model::{IpAddress, Ipv4Address}};
+
+fn main() {
+    let bytes = [
+        0x45, 0, 0, 24, 0, 0, 0, 0, 64, 253, 0x8d, 0xb2,
+        192, 0, 2, 1, 198, 51, 100, 2, 1, 2, 3, 4,
+    ];
+    let packet = IpPacketRef::parse(&bytes).unwrap();
+    assert_eq!(packet.source(), IpAddress::V4(Ipv4Address::new(192, 0, 2, 1)));
+    assert_eq!(packet.payload(), &[1, 2, 3, 4]);
+
+    let owned = IpPacket::from_owner(bytes).unwrap();
+    assert_eq!(owned.view().unwrap().payload(), &[1, 2, 3, 4]);
+    assert_eq!(owned.into_owner(), bytes);
+}
+```
+
+The example uses documentation-only IPv4 addresses and does not send anything.
+`IpPacketRef` borrows the bytes; `IpPacket` moves in the owner and can return it
+without copying. No OS-specific code runs on Linux, macOS or Windows: the
+facade's `linux`, `macos` and `windows` features are empty SDK selectors.
+
+## Development
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo doc --workspace --no-deps
+python3 scripts/check_architecture.py
+```
+
+[Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)

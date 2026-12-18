@@ -1,52 +1,85 @@
 <div align="center">
 
-<a id="top"></a>
+# IP Lattice
 
-# 🌍 IP Lattice
+Переносимые кодеки IPv4 и IPv6 без копирования
 
-### Общие IP-модели и пакетные представления без копирования
-
+[![crates.io](https://img.shields.io/crates/v/ip-lattice.svg)](https://crates.io/crates/ip-lattice)
+[![docs.rs](https://docs.rs/ip-lattice/badge.svg)](https://docs.rs/ip-lattice)
+[![Downloads](https://img.shields.io/crates/d/ip-lattice.svg)](https://crates.io/crates/ip-lattice)
 [![CI](https://github.com/F000NKKK/ip-lattice/actions/workflows/ci.yml/badge.svg)](https://github.com/F000NKKK/ip-lattice/actions/workflows/ci.yml)
-[![License: MPL 2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](Cargo.toml)
+[![Rust 1.100+](https://img.shields.io/badge/Rust-1.100%2B-orange.svg)](Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
-🇺🇸 [English](README.md) | 🇷🇺 **Русский**
-
-[Архитектура](ARCHITECTURE.md) • [Исходники](crates/) • [Разработка](#-разработка)
+[English](README.md) · **Русский**
 
 </div>
 
----
+## Обзор
 
-## 📖 Обзор
+В IP Lattice находятся канонические IP-адреса и представления IP-пакетов.
+Библиотека принимает байты IP-пакета без Ethernet-заголовка или туннельной
+обёртки и не подключает сокеты, нативные провайдеры или асинхронный рантайм.
 
-Общие модели IP-адресов, сетей и префиксов, независимые заимствованные парсеры IPv4 и IPv6.
+| Крейт | Назначение |
+| --- | --- |
+| [`ip-lattice`](crates/ip-lattice/) | Выбор семейства IP и работа с произвольным владельцем буфера |
+| [`ip-lattice-model`](crates/ip-lattice-model/) | Адреса, префиксы, пары адреса и префикса и примитивы контрольной суммы |
+| [`ip-lattice-ipv4`](crates/ip-lattice-ipv4/) | Разбор IPv4 без копирования и сведения о фрагментации |
+| [`ip-lattice-ipv6`](crates/ip-lattice-ipv6/) | Разбор IPv6 без копирования и обход поддерживаемых расширений |
 
-| Возможность | Текущая реализация |
-|---|---|
-| IPv4 / IPv6 | Адреса, сети, префиксы, структурная проверка |
-| Общий интерфейс | `IpPacketRef` определяет семейство |
-| IPv6 | Ограниченный обход поддерживаемых заголовков расширений |
-| Владение | Срез нагрузки заимствует исходную память |
+ICMPv4 и ICMPv6 разбираются без копирования; Echo кодируется в буфер вызывающего кода.
+Релиз 0.1.0 ещё не опубликован. Сборка фрагментов,
+IPv6-джамбограммы и сетевые политики не входят в область проекта.
+Разбор проверяет структуру пакета, но не проверяет контрольную сумму
+автоматически. Обход расширений IPv6 не интерпретирует протокол верхнего уровня.
 
-Общие функции контрольной суммы находятся в `model::checksum`;
-автоматическая проверка контрольных сумм, сборка фрагментов, ICMP и нативные провайдеры не реализованы. Фрагментированные IPv6-пакеты не декодируются на транспортном уровне; непрозрачные протоколы остаются непрозрачными.
+## Быстрый старт
 
-## 🧩 Архитектура
-
-Общая IP-модель, независимые кодеки IPv4 и IPv6 и тонкий фасад. Исполнитель не требуется.
-
-## 🎓 Использование
-
-`ip_lattice::IpPacketRef::parse(&bytes)` возвращает заимствованный пакет с доступом к адресам и нагрузке.
-`IpPacket::from_owner(owner)` сохраняет произвольного владельца памяти,
-предоставляет то же заимствованное представление и возвращает владельца при ошибке.
-
-## 🛠️ Разработка
+Нужен Rust 1.100 или новее (редакция 2024). До первого релиза в существующем
+Cargo-проекте подключите зависимость из Git:
 
 ```sh
-cargo check --workspace
-cargo test --workspace
+cargo add ip-lattice --git https://github.com/F000NKKK/ip-lattice.git
 ```
 
-Матрица поддерживаемых фич описана в архитектуре и CI репозитория.
+После публикации используйте `cargo add ip-lattice@0.1.0`. До публикации
+значки crates.io и docs.rs могут не показывать данные.
+
+Сохраните пример в `src/main.rs` и выполните `cargo run`:
+
+```rust
+use ip_lattice::{IpPacket, IpPacketRef, model::{IpAddress, Ipv4Address}};
+
+fn main() {
+    let bytes = [
+        0x45, 0, 0, 24, 0, 0, 0, 0, 64, 253, 0x8d, 0xb2,
+        192, 0, 2, 1, 198, 51, 100, 2, 1, 2, 3, 4,
+    ];
+    let packet = IpPacketRef::parse(&bytes).unwrap();
+    assert_eq!(packet.source(), IpAddress::V4(Ipv4Address::new(192, 0, 2, 1)));
+    assert_eq!(packet.payload(), &[1, 2, 3, 4]);
+
+    let owned = IpPacket::from_owner(bytes).unwrap();
+    assert_eq!(owned.view().unwrap().payload(), &[1, 2, 3, 4]);
+    assert_eq!(owned.into_owner(), bytes);
+}
+```
+
+В примере используются IPv4-адреса, зарезервированные для документации.
+Он ничего не отправляет в сеть. `IpPacketRef` заимствует байты, а `IpPacket`
+принимает владельца буфера и возвращает его без копирования. Код не обращается
+к API Linux, macOS или Windows. Пустые Cargo-фичи `linux`, `macos` и `windows`
+нужны для композиции SDK.
+
+## Разработка
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo doc --workspace --no-deps
+python3 scripts/check_architecture.py
+```
+
+[Архитектура](ARCHITECTURE.ru.md) · [Список изменений](CHANGELOG.md) · [Вклад в проект](CONTRIBUTING.md)

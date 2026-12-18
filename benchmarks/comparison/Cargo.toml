@@ -1,0 +1,15 @@
+[package]
+name = "ip-lattice-comparison"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+ip-lattice-ipv4 = { path = "../../crates/ip-lattice-ipv4" }
+ip-lattice-ipv6 = { path = "../../crates/ip-lattice-ipv6" }
+etherparse = "=0.19.1"
+pnet_packet = "=0.35.0"
