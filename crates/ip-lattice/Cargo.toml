@@ -22,3 +22,10 @@ ip-lattice-ipv6.workspace = true
 [[bench]]
 name = "packet_throughput"
 harness = false
+
+[dev-dependencies]
+etherparse = "=0.19.0"
+
+[[bench]]
+name = "comparison"
+harness = false
