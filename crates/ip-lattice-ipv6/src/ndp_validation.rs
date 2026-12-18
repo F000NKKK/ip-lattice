@@ -63,6 +63,11 @@ impl<'a> Ipv6PacketRef<'a> {
                 ndp::ValidationError::Fragmented => NdpError::Extension(ExtensionError::Fragmented),
                 ndp::ValidationError::Checksum => NdpError::Checksum,
                 ndp::ValidationError::Options(error) => NdpError::Option(error),
+                ndp::ValidationError::SourceAddress
+                | ndp::ValidationError::TargetAddress
+                | ndp::ValidationError::SolicitedMulticast
+                | ndp::ValidationError::UnspecifiedSourceOption
+                | ndp::ValidationError::DadDestination => NdpError::AddressRules,
             })?;
         validate_addresses(&message, source, destination, source_link_layer)?;
         Ok(Some(message))

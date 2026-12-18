@@ -292,3 +292,87 @@ fn dnssl_rejects_bad_names_and_padding_without_editing() {
     assert_eq!(search.lifetime(), 0);
     assert_eq!(search.suffixes().next().unwrap().len(), 255);
 }
+
+#[test]
+fn route_information_round_trips_every_ipv6_prefix_length() {
+    use ip_lattice::model::{Ipv6Network, Ipv6PrefixLength};
+    let address = Ipv6Address::new([u16::MAX; 8]);
+    for length in 0..=128 {
+        let prefix = Ipv6PrefixLength::new(length).unwrap();
+        let network = Ipv6Network::new(address, prefix);
+        let preference = match length % 3 {
+            0 => ndp::RoutePreference::High,
+            1 => ndp::RoutePreference::Medium,
+            _ => ndp::RoutePreference::Low,
+        };
+        let route = ndp::RouteInformation {
+            network,
+            preference,
+            lifetime: u32::from(length),
+        };
+        let expected = match length {
+            0 => 8,
+            1..=64 => 16,
+            _ => 24,
+        };
+        let mut bytes = [0xa5; 32];
+        assert_eq!(
+            ndp::encode_route_information(&mut bytes[..expected - 1], route),
+            None
+        );
+        assert_eq!(bytes, [0xa5; 32]);
+        assert_eq!(
+            ndp::encode_route_information(&mut bytes, route),
+            Some(expected)
+        );
+        assert_eq!(
+            bytes[3],
+            match preference {
+                ndp::RoutePreference::High => 0x08,
+                ndp::RoutePreference::Medium => 0,
+                ndp::RoutePreference::Low => 0x18,
+            }
+        );
+        assert!(bytes[expected..].iter().all(|&b| b == 0xa5));
+        let option = ndp::Options::new(&bytes[..expected])
+            .next()
+            .unwrap()
+            .unwrap();
+        let decoded = option.route_information().unwrap();
+        assert_eq!(
+            decoded,
+            ndp::RouteInformation {
+                network: Ipv6Network::new(network.network_address(), prefix),
+                ..route
+            }
+        );
+    }
+}
+
+#[test]
+fn route_information_accepts_nonminimal_lengths_and_ignores_unused_prefix_bits() {
+    let mut option = [0xff; 24];
+    option[..4].copy_from_slice(&[24, 3, 65, 0x18]);
+    let decode = |bytes: &[u8]| {
+        ndp::Options::new(bytes)
+            .next()
+            .unwrap()
+            .unwrap()
+            .route_information()
+    };
+    let route = decode(&option).unwrap();
+    assert_eq!(route.preference, ndp::RoutePreference::Low);
+    assert_eq!(route.lifetime, u32::MAX);
+    assert_eq!(
+        route.network.address(),
+        Ipv6Address::new([0xffff, 0xffff, 0xffff, 0xffff, 0x8000, 0, 0, 0])
+    );
+    option[2] = 0;
+    assert_eq!(decode(&option).unwrap().network.address(), UNSPECIFIED);
+    option[3] = 0x10;
+    assert!(decode(&option).is_none());
+    option[..4].copy_from_slice(&[24, 2, 65, 0]);
+    assert!(decode(&option[..16]).is_none());
+    option[..4].copy_from_slice(&[24, 3, 129, 0]);
+    assert!(decode(&option).is_none());
+}

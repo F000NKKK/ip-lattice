@@ -26,6 +26,57 @@ pub struct PrefixInformation {
     pub prefix: ip_lattice_model::Ipv6Address,
 }
 
+const ROUTE_INFORMATION_OPTION: u8 = 24;
+
+/// Router preference for equally specific routes (RFC 4191).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutePreference {
+    /// Prefer ahead of medium and low.
+    High,
+    /// Default preference.
+    Medium,
+    /// Prefer behind high and medium.
+    Low,
+}
+
+impl RoutePreference {
+    fn from_wire(flags: u8) -> Option<Self> {
+        match (flags >> 3) & 3 {
+            0 => Some(Self::Medium),
+            1 => Some(Self::High),
+            3 => Some(Self::Low),
+            _ => None,
+        }
+    }
+
+    fn wire_bits(self) -> u8 {
+        match self {
+            Self::Medium => 0,
+            Self::High => 0x08,
+            Self::Low => 0x18,
+        }
+    }
+}
+
+/// Decoded Route Information. Applying it to a route table is left to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteInformation {
+    /// Advertised network. The decoder clears bits beyond the prefix.
+    pub network: ip_lattice_model::Ipv6Network,
+    /// Preference among identical prefixes.
+    pub preference: RoutePreference,
+    /// Validity in seconds; zero withdraws the route, `u32::MAX` is infinite.
+    pub lifetime: u32,
+}
+
+fn route_option_len(prefix: ip_lattice_model::Ipv6PrefixLength) -> usize {
+    match prefix.value() {
+        0 => 8,
+        1..=64 => 16,
+        _ => 24,
+    }
+}
+
 const RDNSS_OPTION: u8 = 25;
 const DNSSL_OPTION: u8 = 31;
 const DNS_OPTION_HEADER_LEN: usize = 8;
@@ -174,6 +225,31 @@ impl<'a> OptionRef<'a> {
         })
     }
 
+    /// Decodes RFC 4191 Route Information from this option's storage.
+    /// Discards the reserved preference and rejects inconsistent lengths.
+    pub fn route_information(&self) -> Option<RouteInformation> {
+        let bytes = self.bytes;
+        if self.option_type() != ROUTE_INFORMATION_OPTION || !matches!(bytes.len(), 8 | 16 | 24) {
+            return None;
+        }
+        let length = ip_lattice_model::Ipv6PrefixLength::new(bytes[2])?;
+        if bytes.len() < route_option_len(length) {
+            return None;
+        }
+        let preference = RoutePreference::from_wire(bytes[3])?;
+        let lifetime = u32::from_be_bytes(bytes[4..8].try_into().ok()?);
+        let mut octets = [0; 16];
+        octets[..bytes.len() - 8].copy_from_slice(&bytes[8..]);
+        let address = std::net::Ipv6Addr::from(octets).into();
+        let network = ip_lattice_model::Ipv6Network::new(address, length);
+        let network = ip_lattice_model::Ipv6Network::new(network.network_address(), length);
+        Some(RouteInformation {
+            network,
+            preference,
+            lifetime,
+        })
+    }
+
     /// Borrows a correctly sized RDNSS option with at least one address.
     /// This does not install resolver configuration or validate address scope.
     pub fn recursive_dns_servers(&self) -> Option<RecursiveDnsServers<'a>> {
@@ -272,6 +348,25 @@ pub fn encode_prefix_information(bytes: &mut [u8], prefix: PrefixInformation) ->
     option[8..12].copy_from_slice(&prefix.preferred_lifetime.to_be_bytes());
     option[16..32].copy_from_slice(&std::net::Ipv6Addr::from(prefix.prefix).octets());
     true
+}
+
+/// Encodes RFC 4191 Route Information using the shortest allowed wire size.
+///
+/// Returns the encoded length (8, 16 or 24 bytes). A short destination
+/// returns `None` without changes. Bytes after the option are untouched.
+pub fn encode_route_information(bytes: &mut [u8], route: RouteInformation) -> Option<usize> {
+    let prefix = route.network.prefix();
+    let len = route_option_len(prefix);
+    let units = option_units(len)?;
+    let output = bytes.get_mut(..len)?;
+    output[0] = ROUTE_INFORMATION_OPTION;
+    output[1] = units;
+    output[2] = prefix.value();
+    output[3] = route.preference.wire_bits();
+    output[4..8].copy_from_slice(&route.lifetime.to_be_bytes());
+    let octets = std::net::Ipv6Addr::from(route.network.network_address()).octets();
+    output[8..].copy_from_slice(&octets[..len - 8]);
+    Some(len)
 }
 
 /// Writes an RDNSS header around one or more already encoded IPv6 addresses.
@@ -491,13 +586,20 @@ pub fn validate_packet<'a>(
     checksum_source: ip_lattice_model::Ipv6Address,
     checksum_destination: ip_lattice_model::Ipv6Address,
 ) -> Result<Option<MessageRef<'a>>, PacketValidationError> {
-    let upper = packet.upper_layer().map_err(PacketValidationError::Extension)?;
+    let upper = packet
+        .upper_layer()
+        .map_err(PacketValidationError::Extension)?;
     if upper.protocol() != 58 || !matches!(upper.payload().first(), Some(133..=137)) {
         return Ok(None);
     }
     let message = MessageRef::parse(upper.payload()).ok_or(PacketValidationError::Header)?;
     message
-        .validate_envelope(checksum_source, checksum_destination, packet.hop_limit(), false)
+        .validate_envelope(
+            checksum_source,
+            checksum_destination,
+            packet.hop_limit(),
+            false,
+        )
         .map_err(PacketValidationError::Validation)?;
     message
         .validate_addresses(packet.source(), packet.destination())
@@ -611,17 +713,24 @@ impl<'a> MessageRef<'a> {
         let source = std::net::Ipv6Addr::from(source);
         let destination = std::net::Ipv6Addr::from(destination);
         if source.is_multicast()
-            || (matches!(self.kind, MessageKind::RouterAdvertisement | MessageKind::Redirect)
-                && !source.is_unicast_link_local())
+            || (matches!(
+                self.kind,
+                MessageKind::RouterAdvertisement | MessageKind::Redirect
+            ) && !source.is_unicast_link_local())
             || (self.kind == MessageKind::NeighborAdvertisement && source.is_unspecified())
         {
             return Err(ValidationError::SourceAddress);
         }
-        if self.target().is_some_and(|target| std::net::Ipv6Addr::from(target).is_multicast()) {
+        if self
+            .target()
+            .is_some_and(|target| std::net::Ipv6Addr::from(target).is_multicast())
+        {
             return Err(ValidationError::TargetAddress);
         }
         if destination.is_multicast()
-            && self.neighbor_flags().is_some_and(|(_, solicited, _)| solicited)
+            && self
+                .neighbor_flags()
+                .is_some_and(|(_, solicited, _)| solicited)
         {
             return Err(ValidationError::SolicitedMulticast);
         }
@@ -642,7 +751,12 @@ impl<'a> MessageRef<'a> {
             let target = std::net::Ipv6Addr::from(self.target().expect("validated target"));
             let octets = target.octets();
             let expected = std::net::Ipv6Addr::new(
-                0xff02, 0, 0, 0, 0, 1,
+                0xff02,
+                0,
+                0,
+                0,
+                0,
+                1,
                 0xff00 | u16::from(octets[13]),
                 u16::from_be_bytes([octets[14], octets[15]]),
             );
@@ -731,16 +845,29 @@ mod tests {
     #[test]
     fn dad_requires_solicited_node_destination_and_no_source_option() {
         let source = ip_lattice_model::Ipv6Address::new([0; 8]);
-        let target = ip_lattice_model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0x1234, 0x5678]);
-        let destination = ip_lattice_model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 1, 0xff34, 0x5678]);
+        let target =
+            ip_lattice_model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0x1234, 0x5678]);
+        let destination =
+            ip_lattice_model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 1, 0xff34, 0x5678]);
         let mut bytes = [0; 32];
-        assert!(encode_message(&mut bytes[..24], MessageFields::NeighborSolicitation { target }, source, destination));
+        assert!(encode_message(
+            &mut bytes[..24],
+            MessageFields::NeighborSolicitation { target },
+            source,
+            destination
+        ));
         let message = MessageRef::parse(&bytes[..24]).unwrap();
         assert_eq!(message.validate_dad(source, destination), Ok(()));
-        assert_eq!(message.validate_dad(source, target), Err(ValidationError::DadDestination));
+        assert_eq!(
+            message.validate_dad(source, target),
+            Err(ValidationError::DadDestination)
+        );
         assert!(encode_link_layer_address(&mut bytes[24..], false));
         let message = MessageRef::parse(&bytes).unwrap();
-        assert_eq!(message.validate_dad(source, destination), Err(ValidationError::UnspecifiedSourceOption));
+        assert_eq!(
+            message.validate_dad(source, destination),
+            Err(ValidationError::UnspecifiedSourceOption)
+        );
     }
 
     #[test]
@@ -752,15 +879,24 @@ mod tests {
         bytes[0] = 134;
         let message = MessageRef::parse(&bytes[..16]).unwrap();
         assert_eq!(message.validate_addresses(local, multicast), Ok(()));
-        assert_eq!(message.validate_addresses(global, multicast), Err(ValidationError::SourceAddress));
+        assert_eq!(
+            message.validate_addresses(global, multicast),
+            Err(ValidationError::SourceAddress)
+        );
         bytes[0] = 136;
         bytes[4] = 0x40;
         let message = MessageRef::parse(&bytes).unwrap();
-        assert_eq!(message.validate_addresses(local, multicast), Err(ValidationError::SolicitedMulticast));
+        assert_eq!(
+            message.validate_addresses(local, multicast),
+            Err(ValidationError::SolicitedMulticast)
+        );
         bytes[4] = 0;
         bytes[8] = 0xff;
         let message = MessageRef::parse(&bytes).unwrap();
-        assert_eq!(message.validate_addresses(local, multicast), Err(ValidationError::TargetAddress));
+        assert_eq!(
+            message.validate_addresses(local, multicast),
+            Err(ValidationError::TargetAddress)
+        );
     }
 
     #[test]
