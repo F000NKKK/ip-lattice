@@ -307,6 +307,7 @@ mod tests {
     fn explicit_family_rejects_mismatched_envelope_without_mutation() {
         let mut bytes = [0; 40];
         bytes[0] = 0x60;
+        bytes[6] = 59; // No Next Header; a zero value would request Hop-by-Hop parsing.
         assert!(IpPacketRef::parse_v6(&bytes).is_ok());
         assert!(IpPacketRef::parse_v4(&bytes).is_err());
         let original = bytes;
