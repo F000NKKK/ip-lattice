@@ -120,7 +120,9 @@ mod tests {
     #[test]
     fn batched_sum_matches_word_reference() {
         let data = [0xff; 4099];
-        for length in [0, 1, 2, 3, 20, 40, 64, 1023, 1024, 1025, 2047, 2048, 2049, 4099] {
+        for length in [
+            0, 1, 2, 3, 20, 40, 64, 1023, 1024, 1025, 2047, 2048, 2049, 4099,
+        ] {
             for initial in [0, 1, u64::MAX - 1, u64::MAX] {
                 let mut reference = u64::from(fold(initial));
                 for word in data[..length].chunks(2) {
