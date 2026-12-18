@@ -311,6 +311,15 @@ pub fn encode_message(
     true
 }
 
+/// Errors in the common NDP receive envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidationError {
+    HopLimit,
+    Fragmented,
+    Checksum,
+    Options(OptionError),
+}
+
 /// Borrowed NDP message with a validated fixed header.
 /// Checksum, IPv6 hop limit, address rules and option semantics are separate.
 #[derive(Debug, Clone, Copy)]
@@ -339,6 +348,32 @@ impl<'a> MessageRef<'a> {
             kind,
             header_len,
         })
+    }
+
+    /// Checks common receive requirements without allocating.
+    /// The caller supplies the original IPv6 hop limit and whether a Fragment
+    /// header was present (including atomic fragments). Address and
+    /// message-specific option rules require separate validation.
+    pub fn validate_envelope(
+        &self,
+        source: ip_lattice_model::Ipv6Address,
+        destination: ip_lattice_model::Ipv6Address,
+        hop_limit: u8,
+        fragmented: bool,
+    ) -> Result<(), ValidationError> {
+        if hop_limit != 255 {
+            return Err(ValidationError::HopLimit);
+        }
+        if fragmented {
+            return Err(ValidationError::Fragmented);
+        }
+        if super::message_checksum(self.bytes, source, destination) != Some(0) {
+            return Err(ValidationError::Checksum);
+        }
+        for option in self.options() {
+            option.map_err(ValidationError::Options)?;
+        }
+        Ok(())
     }
 
     /// Message kind.
@@ -408,6 +443,25 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_common_receive_envelope() {
+        let address = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+        let mut bytes = [0; 16];
+        assert!(encode_mtu(&mut bytes[8..], 1280));
+        assert!(encode_message(&mut bytes, MessageFields::RouterSolicitation, address, address));
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.validate_envelope(address, address, 255, false), Ok(()));
+        assert_eq!(message.validate_envelope(address, address, 254, false), Err(ValidationError::HopLimit));
+        assert_eq!(message.validate_envelope(address, address, 255, true), Err(ValidationError::Fragmented));
+        bytes[15] ^= 1;
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.validate_envelope(address, address, 255, false), Err(ValidationError::Checksum));
+        bytes[9] = 0;
+        assert!(encode_message(&mut bytes, MessageFields::RouterSolicitation, address, address));
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.validate_envelope(address, address, 255, false), Err(ValidationError::Options(OptionError::ZeroLength)));
+    }
 
     #[test]
     fn all_messages_roundtrip() {
