@@ -163,6 +163,39 @@ pub struct Ipv4PacketMut<'a> {
 }
 
 impl<'a> Ipv4PacketMut<'a> {
+    /// Initializes a fixed IPv4 header in caller-owned storage.
+    ///
+    /// The payload is left untouched. Length errors leave the buffer unchanged.
+    pub fn encode(
+        bytes: &'a mut [u8],
+        payload_len: usize,
+        source: Ipv4Address,
+        destination: Ipv4Address,
+        protocol: u8,
+        ttl: u8,
+    ) -> Result<Self, PacketError> {
+        let total = MIN_HEADER_LEN
+            .checked_add(payload_len)
+            .and_then(|len| u16::try_from(len).ok())
+            .ok_or(PacketError::TotalLength)?;
+        let bytes = bytes
+            .get_mut(..usize::from(total))
+            .ok_or(PacketError::Truncated)?;
+        bytes[..MIN_HEADER_LEN].fill(0);
+        bytes[0] = 0x45;
+        bytes[2..4].copy_from_slice(&total.to_be_bytes());
+        bytes[8] = ttl;
+        bytes[9] = protocol;
+        bytes[12..16].copy_from_slice(&source.octets());
+        bytes[16..20].copy_from_slice(&destination.octets());
+        let mut packet = Self {
+            bytes,
+            header_len: MIN_HEADER_LEN,
+        };
+        packet.update_header_checksum();
+        Ok(packet)
+    }
+
     /// Validates the packet and excludes trailing padding.
     pub fn parse(bytes: &'a mut [u8]) -> Result<Self, PacketError> {
         let packet = Ipv4PacketRef::parse(bytes)?;
@@ -216,6 +249,29 @@ impl<'a> Ipv4PacketMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_fixed_header_without_touching_payload_or_padding() {
+        let mut bytes = [42; 32];
+        let source = Ipv4Address::new(192, 0, 2, 1);
+        let destination = Ipv4Address::new(192, 0, 2, 2);
+        for length in [13, 65516, usize::MAX] {
+            assert!(
+                Ipv4PacketMut::encode(&mut bytes, length, source, destination, 17, 64).is_err()
+            );
+            assert_eq!(bytes, [42; 32]);
+        }
+        let packet = Ipv4PacketMut::encode(&mut bytes, 4, source, destination, 17, 64).unwrap();
+        let view = packet.view();
+        assert_eq!(view.bytes().len(), 24);
+        assert_eq!(view.source(), source);
+        assert_eq!(view.destination(), destination);
+        assert_eq!(view.protocol(), 17);
+        assert_eq!(view.ttl(), 64);
+        assert!(view.verify_header_checksum());
+        assert_eq!(view.payload(), &[42; 4]);
+        assert_eq!(&bytes[24..], &[42; 8]);
+    }
 
     #[test]
     fn mutable_view_preserves_options_and_padding() {
