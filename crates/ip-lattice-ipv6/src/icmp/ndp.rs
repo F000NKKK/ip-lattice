@@ -410,6 +410,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn all_messages_roundtrip() {
+        let source = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+        let destination = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 2]);
+        let ra = RouterAdvertisement {
+            current_hop_limit: 64,
+            managed: true,
+            other: false,
+            router_lifetime: 1800,
+            reachable_time: 30000,
+            retrans_timer: 1000,
+        };
+        for (fields, kind, len) in [
+            (MessageFields::RouterSolicitation, MessageKind::RouterSolicitation, 8),
+            (MessageFields::RouterAdvertisement(ra), MessageKind::RouterAdvertisement, 16),
+            (MessageFields::NeighborSolicitation { target: source }, MessageKind::NeighborSolicitation, 24),
+            (MessageFields::NeighborAdvertisement {
+                target: source,
+                router: true,
+                solicited: false,
+                override_flag: true,
+            }, MessageKind::NeighborAdvertisement, 24),
+            (MessageFields::Redirect { target: source, destination }, MessageKind::Redirect, 40),
+        ] {
+            let mut bytes = [42; 56];
+            for short in 0..len {
+                assert!(!encode_message(&mut bytes[..short], fields, source, destination));
+                assert_eq!(bytes, [42; 56]);
+            }
+            assert!(encode_mtu(&mut bytes[len..], 1280));
+            let ptr = bytes.as_ptr();
+            assert!(encode_message(&mut bytes[..len + 8], fields, source, destination));
+            let message = MessageRef::parse(&bytes[..len + 8]).unwrap();
+            assert_eq!(message.kind(), kind);
+            assert_eq!(message.bytes().as_ptr(), ptr);
+            assert_eq!(super::super::message_checksum(message.bytes(), source, destination), Some(0));
+            let option = message.options().next().unwrap().unwrap();
+            assert_eq!(option.mtu(), Some(1280));
+            assert_eq!(option.bytes().as_ptr(), bytes[len..].as_ptr());
+            match fields {
+                MessageFields::RouterSolicitation => {}
+                MessageFields::RouterAdvertisement(_) => assert_eq!(message.router_advertisement(), Some(ra)),
+                MessageFields::NeighborSolicitation { target } => assert_eq!(message.target(), Some(target)),
+                MessageFields::NeighborAdvertisement { target, .. } => {
+                    assert_eq!(message.target(), Some(target));
+                    assert_eq!(message.neighbor_flags(), Some((true, false, true)));
+                }
+                MessageFields::Redirect { target, destination } => {
+                    assert_eq!(message.target(), Some(target));
+                    assert_eq!(message.redirect_destination(), Some(destination));
+                }
+            }
+            assert!(bytes[len + 8..].iter().all(|&byte| byte == 42));
+        }
+    }
+
+    #[test]
     fn variable_options_preserve_existing_data() {
         let mut bytes = [42; 2048];
         for len in [0, 7, 9, 2048] {
