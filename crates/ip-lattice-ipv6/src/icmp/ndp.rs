@@ -115,6 +115,38 @@ impl<'a> MessageRef<'a> {
         self.bytes
     }
 
+    /// Target address of Neighbor Solicitation, Advertisement or Redirect.
+    pub fn target(&self) -> Option<ip_lattice_model::Ipv6Address> {
+        if !matches!(
+            self.kind,
+            MessageKind::NeighborSolicitation
+                | MessageKind::NeighborAdvertisement
+                | MessageKind::Redirect
+        ) {
+            return None;
+        }
+        let octets: [u8; 16] = self.bytes[8..24].try_into().ok()?;
+        Some(std::net::Ipv6Addr::from(octets).into())
+    }
+
+    /// Destination address of a Redirect message.
+    pub fn redirect_destination(&self) -> Option<ip_lattice_model::Ipv6Address> {
+        if self.kind != MessageKind::Redirect {
+            return None;
+        }
+        let octets: [u8; 16] = self.bytes[24..40].try_into().ok()?;
+        Some(std::net::Ipv6Addr::from(octets).into())
+    }
+
+    /// Router, Solicited and Override flags of a Neighbor Advertisement.
+    pub fn neighbor_flags(&self) -> Option<(bool, bool, bool)> {
+        if self.kind != MessageKind::NeighborAdvertisement {
+            return None;
+        }
+        let flags = self.bytes[4];
+        Some((flags & 0x80 != 0, flags & 0x40 != 0, flags & 0x20 != 0))
+    }
+
     /// Iterates over the original option region.
     pub fn options(&self) -> Options<'a> {
         Options::new(&self.bytes[self.header_len..])
@@ -124,6 +156,29 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neighbor_and_redirect_fields() {
+        let mut bytes = [0; 40];
+        bytes[0] = 136;
+        bytes[4] = 0xa0;
+        bytes[23] = 1;
+        bytes[39] = 2;
+        let message = MessageRef::parse(&bytes[..24]).unwrap();
+        assert_eq!(message.neighbor_flags(), Some((true, false, true)));
+        assert_eq!(
+            message.target(),
+            Some(ip_lattice_model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 1]))
+        );
+        assert!(message.redirect_destination().is_none());
+        bytes[0] = 137;
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert!(message.neighbor_flags().is_none());
+        assert_eq!(
+            message.redirect_destination(),
+            Some(ip_lattice_model::Ipv6Address::new([0, 0, 0, 0, 0, 0, 0, 2]))
+        );
+    }
 
     #[test]
     fn message_fixed_headers_and_options() {
