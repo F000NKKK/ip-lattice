@@ -72,6 +72,17 @@ impl<'a> Ipv4PacketRef<'a> {
         &self.bytes[..self.header_len]
     }
 
+    /// Stored IPv4 header checksum.
+    pub fn header_checksum(&self) -> u16 {
+        u16::from_be_bytes([self.bytes[10], self.bytes[11]])
+    }
+
+    /// Checks the entire header, including options, without copying.
+    /// Structural parsing does not perform this check implicitly.
+    pub fn verify_header_checksum(&self) -> bool {
+        ip_lattice_model::checksum::checksum(self.header(), 0) == 0
+    }
+
     /// Packet payload, possibly just one fragment.
     pub fn payload(&self) -> &'a [u8] {
         &self.bytes[self.header_len..]
@@ -157,6 +168,25 @@ mod tests {
             Ipv4PacketRef::parse(&bytes),
             Err(PacketError::Truncated)
         ));
+    }
+
+    #[test]
+    fn checksum_covers_options_but_not_payload_or_padding() {
+        let mut bytes = [0; 32];
+        bytes[0] = 0x46;
+        bytes[3] = 28;
+        bytes[8] = 64;
+        bytes[20] = 1;
+        let checksum = ip_lattice_model::checksum::checksum(&bytes[..24], 0);
+        bytes[10..12].copy_from_slice(&checksum.to_be_bytes());
+        let packet = Ipv4PacketRef::parse(&bytes).unwrap();
+        assert_eq!(packet.header_checksum(), checksum);
+        assert!(packet.verify_header_checksum());
+        bytes[24] ^= 1;
+        bytes[31] ^= 1;
+        assert!(Ipv4PacketRef::parse(&bytes).unwrap().verify_header_checksum());
+        bytes[20] ^= 1;
+        assert!(!Ipv4PacketRef::parse(&bytes).unwrap().verify_header_checksum());
     }
 
     #[test]
