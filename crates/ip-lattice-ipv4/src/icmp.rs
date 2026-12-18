@@ -114,6 +114,24 @@ pub fn encode_time_exceeded(bytes: &mut [u8], code: u8) -> bool {
     true
 }
 
+/// Encodes Destination Unreachable in place, preserving the existing quote.
+/// Code 4 must use [`encode_packet_too_big`] to supply the next-hop MTU.
+/// Invalid codes or lengths leave the message unchanged.
+pub fn encode_destination_unreachable(bytes: &mut [u8], code: u8) -> bool {
+    if code > 15 || code == 4 {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header.fill(0);
+    header[0] = 3;
+    header[1] = code;
+    let value = checksum(bytes, 0);
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
 /// Mutable common ICMP header borrowing caller-owned storage.
 pub struct MessageMut<'a> {
     bytes: &'a mut [u8],
