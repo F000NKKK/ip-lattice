@@ -19,6 +19,7 @@ POLICY = {
     FACADE: {(MODEL, None, False), (CODEC, None, False), (IPV6, None, False)},
 }
 FEATURES = {FACADE: {os: set() for os in ("linux", "windows", "macos")}}
+BENCH_DEPS = {FACADE: {"etherparse": "=0.19.0"}}
 DEP_FEATURES = {}
 NO_DEFAULTS = set()
 
@@ -41,6 +42,14 @@ def violations(metadata):
         for dep in package["dependencies"]:
             other = dep["name"]
             key = (other, dep["target"], dep["optional"])
+            if dep["kind"] == "dev" and other in BENCH_DEPS.get(name, {}):
+                if (dep["target"] is not None or dep["optional"]
+                        or dep.get("path") is not None
+                        or dep.get("source") != "registry+https://github.com/rust-lang/crates.io-index"
+                        or dep.get("req") != BENCH_DEPS[name][other]
+                        or dep["features"] or not dep["uses_default_features"]):
+                    errors.append(f"{name}: invalid benchmark dependency {other}")
+                continue
             if dep["kind"] not in (None, "normal") or key not in POLICY[name]:
                 errors.append(f"{name}: forbidden dependency {key!r} ({dep['kind']})")
                 continue
@@ -126,6 +135,21 @@ class BoundaryTests(unittest.TestCase):
                     "name": "libc", "kind": kind, "optional": False, "target": None,
                 })
                 self.assertTrue(any("forbidden" in e for e in violations(data)))
+
+    def test_benchmark_dependency_is_dev_only(self):
+        dep = {
+            "name": "etherparse", "kind": "dev", "optional": False,
+            "target": None, "path": None, "req": "=0.19.0",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "features": [], "uses_default_features": True,
+        }
+        self.package(FACADE)["dependencies"].append(dep)
+        self.assertEqual(violations(self.data), [])
+        dep["req"] = "*"
+        self.assertTrue(any("invalid benchmark" in e for e in violations(self.data)))
+        dep["req"] = "=0.19.0"
+        dep["kind"] = None
+        self.assertTrue(any("forbidden" in e for e in violations(self.data)))
 
     def test_external_shadow(self):
         self.dependency(FACADE, MODEL)["path"] = None
