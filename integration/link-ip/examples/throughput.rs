@@ -3,6 +3,22 @@ use link_lattice::{ethernet, model::MacAddress};
 use mem_materia::{Buffer, native::SlabPool};
 use std::{alloc::Layout, hint::black_box, time::Instant};
 
+fn measure(mut process: impl FnMut()) -> [f64; 7] {
+    for _ in 0..10_000 {
+        process();
+    }
+    let mut samples = [0.0; 7];
+    for sample in &mut samples {
+        let start = Instant::now();
+        for _ in 0..200_000 {
+            process();
+        }
+        *sample = start.elapsed().as_secs_f64() * 1e9 / 200_000.0;
+    }
+    samples.sort_by(f64::total_cmp);
+    samples
+}
+
 fn main() {
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
     let v6 = model::Ipv6Address::new([0; 8]);
@@ -10,9 +26,8 @@ fn main() {
         ethernet::VlanTag::new(ethernet::EtherType::SERVICE_VLAN, 100).unwrap(),
         ethernet::VlanTag::new(ethernet::EtherType::VLAN, 200).unwrap(),
     ];
-    const ITERATIONS: usize = 200_000;
     // Frame bytes exclude FCS, preamble and inter-frame gap.
-    println!("version,tags,frame_bytes,median_ns,min_ns,max_ns,mpps,gbps");
+    println!("owner,version,tags,frame_bytes,median_ns,min_ns,max_ns,mpps,gbps");
     for version in [4, 6] {
         for depth in 0..=2 {
             for size in [64usize, 1514, 9014] {
@@ -30,12 +45,9 @@ fn main() {
                 let mut initial = pool.try_acquire().unwrap();
                 initial.as_mut().fill(0x5a);
                 drop(initial);
-                let process = || {
-                    let lease = pool.try_acquire().unwrap();
-                    let mut owner = Buffer::new(lease);
-                    owner.retain(0..size).unwrap();
+                let process = |owner: &mut [u8]| {
                     let payload = ethernet::encode_header(
-                        owner.as_mut(),
+                        owner,
                         MacAddress::new([2; 6]),
                         MacAddress::new([4; 6]),
                         &tags[..depth],
@@ -87,28 +99,33 @@ fn main() {
                         let ip = ipv6::Ipv6PacketRef::parse(payload).unwrap();
                         assert!(ip.icmp().unwrap().unwrap().verify_checksum(v6, v6));
                     }
-                    drop(black_box(frame.into_owner()));
+                    black_box(frame.into_owner());
                 };
-                for _ in 0..10_000 {
-                    process();
+                let mut bytes = vec![0x5a; size];
+                let mut buffer = Buffer::new(vec![0x5a; size]);
+                let vec_samples = measure(|| process(bytes.as_mut_slice()));
+                let buffer_samples = measure(|| process(buffer.as_mut()));
+                let pool_samples = measure(|| {
+                    let lease = pool.try_acquire().unwrap();
+                    let mut owner = Buffer::new(lease);
+                    owner.retain(0..size).unwrap();
+                    process(owner.as_mut());
+                    black_box(owner.into_parts());
+                });
+                for (name, samples) in [
+                    ("vec-reuse", vec_samples),
+                    ("buffer-reuse", buffer_samples),
+                    ("slab-checkout", pool_samples),
+                ] {
+                    let ns = samples[3];
+                    println!(
+                        "{name},{version},{depth},{size},{ns:.3},{:.3},{:.3},{:.3},{:.3}",
+                        samples[0],
+                        samples[6],
+                        1000.0 / ns,
+                        size as f64 * 8.0 / ns
+                    );
                 }
-                let mut samples = [0.0; 7];
-                for sample in &mut samples {
-                    let start = Instant::now();
-                    for _ in 0..ITERATIONS {
-                        process();
-                    }
-                    *sample = start.elapsed().as_secs_f64() * 1e9 / ITERATIONS as f64;
-                }
-                samples.sort_by(f64::total_cmp);
-                let ns = samples[3];
-                println!(
-                    "{version},{depth},{size},{ns:.3},{:.3},{:.3},{:.3},{:.3}",
-                    samples[0],
-                    samples[6],
-                    1000.0 / ns,
-                    size as f64 * 8.0 / ns
-                );
             }
         }
     }
