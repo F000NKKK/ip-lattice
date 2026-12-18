@@ -22,8 +22,33 @@ fn measure(label: &str, size: usize, mut operation: impl FnMut()) {
     );
 }
 
+fn reference_checksum(bytes: &[u8]) -> u16 {
+    let mut sum = 0u64;
+    for word in bytes.chunks(2) {
+        sum += u64::from(u16::from_be_bytes([word[0], *word.get(1).unwrap_or(&0)]));
+    }
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
 fn main() {
+    for size in [20, 40, 64, 1514, 9014] {
+        let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
+        assert_eq!(
+            reference_checksum(&bytes),
+            model::checksum::checksum(&bytes, 0)
+        );
+        measure("checksum reference", size, || {
+            black_box(reference_checksum(black_box(&bytes)));
+        });
+        measure("checksum batched", size, || {
+            black_box(model::checksum::checksum(black_box(&bytes), 0));
+        });
+    }
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
+    let alternate = model::Ipv4Address::new(192, 0, 2, 2);
     let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
     for size in [64, 1514, 9014] {
         let mut bytes = vec![0; size];
@@ -53,22 +78,32 @@ fn main() {
         });
         measure("ipv4 mutable ttl", size, || {
             let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
-            packet.set_ttl(black_box(63));
+            packet.set_ttl(black_box(packet.view().ttl() ^ 1));
             black_box(packet.view());
         });
         measure("ipv4 incremental ttl", size, || {
             let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
-            packet.set_ttl_incremental(black_box(63));
+            packet.set_ttl_incremental(black_box(packet.view().ttl() ^ 1));
             black_box(packet.view());
         });
         measure("ipv4 mutable source", size, || {
             let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
-            packet.set_source(black_box(v4));
+            let next = if packet.view().source() == v4 {
+                alternate
+            } else {
+                v4
+            };
+            packet.set_source(black_box(next));
             black_box(packet.view());
         });
         measure("ipv4 incremental source", size, || {
             let mut packet = ipv4::Ipv4PacketMut::parse(black_box(&mut bytes)).unwrap();
-            packet.set_source_incremental(black_box(v4));
+            let next = if packet.view().source() == v4 {
+                alternate
+            } else {
+                v4
+            };
+            packet.set_source_incremental(black_box(next));
             black_box(packet.view());
         });
         measure("checksum", size, || {
@@ -108,7 +143,7 @@ fn main() {
         });
         measure("ipv6 mutable hop limit", size, || {
             let mut packet = ipv6::Ipv6PacketMut::parse(black_box(&mut bytes)).unwrap();
-            packet.set_hop_limit(black_box(63));
+            packet.set_hop_limit(black_box(packet.view().hop_limit() ^ 1));
             black_box(packet.view());
         });
     }
