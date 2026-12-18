@@ -3,19 +3,32 @@ use link_lattice::{ethernet, model::MacAddress};
 use mem_materia::{Buffer, native::SlabPool};
 use std::{alloc::Layout, hint::black_box, time::Instant};
 
-fn measure(mut process: impl FnMut()) -> [f64; 7] {
-    for _ in 0..10_000 {
-        process();
-    }
-    let mut samples = [0.0; 7];
-    for sample in &mut samples {
-        let start = Instant::now();
-        for _ in 0..200_000 {
-            process();
+fn measure_three(
+    mut vec: impl FnMut(),
+    mut buffer: impl FnMut(),
+    mut slab: impl FnMut(),
+) -> [[f64; 7]; 3] {
+    let mut cases: [&mut dyn FnMut(); 3] = [&mut vec, &mut buffer, &mut slab];
+    for case in &mut cases {
+        for _ in 0..10_000 {
+            case();
         }
-        *sample = start.elapsed().as_secs_f64() * 1e9 / 200_000.0;
     }
-    samples.sort_by(f64::total_cmp);
+    let mut samples = [[0.0; 7]; 3];
+    for round in 0..7 {
+        for offset in 0..3 {
+            let index = (round + offset) % 3;
+            let case = &mut cases[index];
+            let start = Instant::now();
+            for _ in 0..200_000 {
+                case();
+            }
+            samples[index][round] = start.elapsed().as_secs_f64() * 1e9 / 200_000.0;
+        }
+    }
+    for case in &mut samples {
+        case.sort_by(f64::total_cmp);
+    }
     samples
 }
 
@@ -103,15 +116,17 @@ fn main() {
                 };
                 let mut bytes = vec![0x5a; size];
                 let mut buffer = Buffer::new(vec![0x5a; size]);
-                let vec_samples = measure(|| process(bytes.as_mut_slice()));
-                let buffer_samples = measure(|| process(buffer.as_mut()));
-                let pool_samples = measure(|| {
-                    let lease = pool.try_acquire().unwrap();
-                    let mut owner = Buffer::new(lease);
-                    owner.retain(0..size).unwrap();
-                    process(owner.as_mut());
-                    black_box(owner.into_parts());
-                });
+                let [vec_samples, buffer_samples, pool_samples] = measure_three(
+                    || process(bytes.as_mut_slice()),
+                    || process(buffer.as_mut()),
+                    || {
+                        let lease = pool.try_acquire().unwrap();
+                        let mut owner = Buffer::new(lease);
+                        owner.retain(0..size).unwrap();
+                        process(owner.as_mut());
+                        black_box(owner.into_parts());
+                    },
+                );
                 for (name, samples) in [
                     ("vec-reuse", vec_samples),
                     ("buffer-reuse", buffer_samples),
