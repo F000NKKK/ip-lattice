@@ -46,7 +46,8 @@ pub fn sum_words(data: &[u8], initial: u64) -> u64 {
 #[inline]
 pub fn fold(mut acc: u64) -> u16 {
     acc = (acc & 0xffff_ffff) + (acc >> 32);
-    acc = (acc & 0xffff) + (acc >> 16);
+    // After the 32-bit fold, acc <= 0x1_ffff_fffe.
+    // The next fold is <= 0x1_fffd, and the final one <= 0xffff.
     acc = (acc & 0xffff) + (acc >> 16);
     acc = (acc & 0xffff) + (acc >> 16);
     acc as u16
@@ -64,7 +65,9 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
 /// The caller must supply the original word and a valid original checksum.
 #[inline]
 pub fn replace_word(checksum: u16, old: u16, new: u16) -> u16 {
-    !fold(u64::from(!checksum) + u64::from(!old) + u64::from(new))
+    let sum = u32::from(!checksum) + u32::from(!old) + u32::from(new);
+    let sum = (sum & 0xffff) + (sum >> 16);
+    !((sum & 0xffff) + (sum >> 16)) as u16
 }
 
 #[cfg(test)]
