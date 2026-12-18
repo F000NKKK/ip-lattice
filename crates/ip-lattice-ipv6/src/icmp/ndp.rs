@@ -27,12 +27,13 @@ pub struct PrefixInformation {
 }
 
 const RDNSS_OPTION: u8 = 25;
-const RDNSS_HEADER_LEN: usize = 8;
+const DNSSL_OPTION: u8 = 31;
+const DNS_OPTION_HEADER_LEN: usize = 8;
 const IPV6_ADDRESS_LEN: usize = 16;
 
 fn rdnss_server_bytes(bytes: &[u8]) -> Option<&[[u8; IPV6_ADDRESS_LEN]]> {
     let (addresses, remainder) = bytes
-        .get(RDNSS_HEADER_LEN..)?
+        .get(DNS_OPTION_HEADER_LEN..)?
         .as_chunks::<IPV6_ADDRESS_LEN>();
     (!addresses.is_empty() && remainder.is_empty()).then_some(addresses)
 }
@@ -61,6 +62,65 @@ impl<'a> RecursiveDnsServers<'a> {
             .iter()
             .map(|&octets| std::net::Ipv6Addr::from(octets).into())
     }
+}
+
+/// Borrowed DNS Search List (DNSSL) option from RFC 8106.
+#[derive(Debug, Clone, Copy)]
+pub struct DnsSearchList<'a> {
+    lifetime: u32,
+    names: &'a [u8],
+}
+
+impl<'a> DnsSearchList<'a> {
+    /// Lifetime in seconds. Zero withdraws the suffixes; `u32::MAX` is infinite.
+    pub fn lifetime(&self) -> u32 {
+        self.lifetime
+    }
+
+    /// Borrows each uncompressed DNS name with its root terminator.
+    /// Alignment padding is not included.
+    pub fn suffixes(&self) -> impl Iterator<Item = &'a [u8]> {
+        let mut remaining = self.names;
+        core::iter::from_fn(move || {
+            let (name, rest) = split_dns_name(remaining)?;
+            remaining = rest;
+            Some(name)
+        })
+    }
+}
+
+/// Splits one non-root, uncompressed wire name. Name length includes the
+/// terminal root label and may not exceed the DNS 255-octet limit.
+fn split_dns_name(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    if *bytes.first()? == 0 {
+        return None;
+    }
+    let mut offset = 0;
+    loop {
+        let length = usize::from(*bytes.get(offset)?);
+        if length > 63 {
+            return None;
+        }
+        offset += 1 + length;
+        if offset > 255 {
+            return None;
+        }
+        if length == 0 {
+            return bytes.split_at_checked(offset);
+        }
+    }
+}
+
+fn dnssl_names(bytes: &[u8]) -> Option<&[u8]> {
+    let names = bytes.get(DNS_OPTION_HEADER_LEN..)?;
+    let (_, mut remaining) = split_dns_name(names)?;
+    while remaining.first().is_some_and(|&label| label != 0) {
+        (_, remaining) = split_dns_name(remaining)?;
+    }
+    if remaining.len() >= 8 || remaining.iter().any(|&byte| byte != 0) {
+        return None;
+    }
+    Some(&names[..names.len() - remaining.len()])
 }
 
 /// A borrowed NDP option, including its type and length fields.
@@ -126,6 +186,17 @@ impl<'a> OptionRef<'a> {
             lifetime,
             addresses,
         })
+    }
+
+    /// Borrows a DNSSL option containing non-root suffixes and zero padding.
+    /// Invalid labels, compression pointers and incomplete names are rejected.
+    pub fn dns_search_list(&self) -> Option<DnsSearchList<'a>> {
+        if self.option_type() != DNSSL_OPTION {
+            return None;
+        }
+        let names = dnssl_names(self.bytes)?;
+        let lifetime = u32::from_be_bytes(self.bytes[4..8].try_into().ok()?);
+        Some(DnsSearchList { lifetime, names })
     }
 
     /// Complete option bytes.
@@ -215,11 +286,31 @@ pub fn encode_recursive_dns_servers(bytes: &mut [u8], lifetime: u32) -> bool {
     if rdnss_server_bytes(bytes).is_none() {
         return false;
     }
-    bytes[0] = RDNSS_OPTION;
+    encode_dns_option_header(bytes, RDNSS_OPTION, units, lifetime);
+    true
+}
+
+/// Writes a DNSSL header around pre-encoded, uncompressed DNS suffixes.
+///
+/// Include at least one non-root name, with each name terminated by zero.
+/// Pad only to the next eight-byte boundary. Invalid input leaves the
+/// entire buffer unchanged; the encoded names and padding are never copied.
+pub fn encode_dns_search_list(bytes: &mut [u8], lifetime: u32) -> bool {
+    let Some(units) = option_units(bytes.len()) else {
+        return false;
+    };
+    if dnssl_names(bytes).is_none() {
+        return false;
+    }
+    encode_dns_option_header(bytes, DNSSL_OPTION, units, lifetime);
+    true
+}
+
+fn encode_dns_option_header(bytes: &mut [u8], option: u8, units: u8, lifetime: u32) {
+    bytes[0] = option;
     bytes[1] = units;
     bytes[2..4].fill(0);
     bytes[4..8].copy_from_slice(&lifetime.to_be_bytes());
-    true
 }
 
 /// Iterates over options without allocating or copying.

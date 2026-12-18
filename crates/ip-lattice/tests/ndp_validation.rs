@@ -229,3 +229,66 @@ fn rdnss_rejects_empty_partial_and_out_of_range_address_lists() {
     assert_eq!(dns.addresses().len(), 127);
     assert_eq!(&bytes[8..], &input[8..]);
 }
+
+#[test]
+fn router_advertisement_borrows_ordered_dns_suffixes_without_padding() {
+    let mut advertisement = [0; 48];
+    let first = b"\x03lab\x07example\0";
+    let second = b"\x02io\0";
+    let at = 24;
+    advertisement[at..at + first.len()].copy_from_slice(first);
+    advertisement[at + first.len()..at + first.len() + second.len()].copy_from_slice(second);
+    assert!(ndp::encode_dns_search_list(&mut advertisement[16..], 600));
+    assert_eq!(&advertisement[16..24], &[31, 4, 0, 0, 0, 0, 2, 88]);
+    advertisement[0] = 134;
+
+    let wire = packet(&advertisement, LINK_LOCAL, ALL_NODES, 255);
+    let ra = ndp(&wire).unwrap().unwrap();
+    let option = ra.options().next().unwrap().unwrap();
+    let search = option.dns_search_list().unwrap();
+    assert_eq!(search.lifetime(), 600);
+    let mut suffixes = search.suffixes();
+    let first_borrowed = suffixes.next().unwrap();
+    assert_eq!(first_borrowed, first);
+    assert_eq!(first_borrowed.as_ptr(), wire[64..].as_ptr());
+    assert_eq!(suffixes.next(), Some(second.as_slice()));
+    assert_eq!(suffixes.next(), None);
+}
+
+#[test]
+fn dnssl_rejects_bad_names_and_padding_without_editing() {
+    for tail in [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0xc0, 0, 0, 0, 0, 0, 0, 0],
+        [64, 0, 0, 0, 0, 0, 0, 0],
+        [7, b'a', b'b', b'c', b'd', b'e', b'f', b'g'],
+        [1, b'a', 0, 0, 1, b'b', 0, 0],
+    ] {
+        let mut bytes = [0xa5; 16];
+        bytes[8..].copy_from_slice(&tail);
+        let before = bytes;
+        assert!(!ndp::encode_dns_search_list(&mut bytes, 0));
+        assert_eq!(bytes, before);
+        bytes[..2].copy_from_slice(&[31, 2]);
+        assert!(
+            ndp::Options::new(&bytes)
+                .next()
+                .unwrap()
+                .unwrap()
+                .dns_search_list()
+                .is_none()
+        );
+    }
+    let mut bytes = [0; 272];
+    for at in [8, 72, 136, 200] {
+        bytes[at] = 63;
+    }
+    assert!(!ndp::encode_dns_search_list(&mut bytes, 0));
+    // Shorten the last label so the terminating zero completes a 255-byte name.
+    bytes[200] = 61;
+    assert!(ndp::encode_dns_search_list(&mut bytes[..264], 0));
+    let option = ndp::Options::new(&bytes[..264]).next().unwrap().unwrap();
+    let search = option.dns_search_list().unwrap();
+    assert_eq!(search.lifetime(), 0);
+    assert_eq!(search.suffixes().next().unwrap().len(), 255);
+}
