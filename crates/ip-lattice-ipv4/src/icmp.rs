@@ -37,10 +37,21 @@ impl<'a> MessageRef<'a> {
     /// Borrows the quoted original packet from a supported error message.
     /// The quote may be truncated and is not validated as a complete IP packet.
     pub fn quoted_packet(&self) -> Option<&'a [u8]> {
-        if !matches!(self.message_type(), 3 | 11 | 12) {
+        if !matches!(self.message_type(), 3 | 5 | 11 | 12) {
             return None;
         }
         self.bytes.get(8..)
+    }
+
+    /// Returns the gateway address in a structurally valid Redirect message.
+    pub fn redirect_gateway(&self) -> Option<ip_lattice_model::Ipv4Address> {
+        if self.message_type() != 5 || self.code() > 3 {
+            return None;
+        }
+        let header = self.bytes.get(..8)?;
+        Some(ip_lattice_model::Ipv4Address::new(
+            header[4], header[5], header[6], header[7],
+        ))
     }
 
     /// Returns the Parameter Problem pointer for supported codes.
@@ -163,6 +174,28 @@ pub fn encode_parameter_problem(
     true
 }
 
+/// Encodes Redirect in place, preserving the existing quoted packet.
+/// Supports codes 0 through 3. Routing policy is the caller's responsibility.
+pub fn encode_redirect(
+    bytes: &mut [u8],
+    code: u8,
+    gateway: ip_lattice_model::Ipv4Address,
+) -> bool {
+    if code > 3 {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header.fill(0);
+    header[0] = 5;
+    header[1] = code;
+    header[4..8].copy_from_slice(&gateway.octets());
+    let value = checksum(bytes, 0);
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
 /// Mutable common ICMP header borrowing caller-owned storage.
 pub struct MessageMut<'a> {
     bytes: &'a mut [u8],
@@ -200,6 +233,23 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redirect_roundtrip() {
+        let gateway = Ipv4Address::new(192, 0, 2, 1);
+        let mut bytes = [42; 31];
+        assert!(!encode_redirect(&mut bytes, 4, gateway));
+        assert!(!encode_redirect(&mut bytes[..7], 0, gateway));
+        assert_eq!(bytes, [42; 31]);
+        for code in 0..=3 {
+            assert!(encode_redirect(&mut bytes, code, gateway));
+            let message = MessageRef::parse(&bytes).unwrap();
+            assert_eq!(message.redirect_gateway(), Some(gateway));
+            assert_eq!(message.code(), code);
+            assert!(message.verify_checksum());
+            assert_eq!(message.quoted_packet().unwrap(), &[42; 23]);
+        }
+    }
 
     #[test]
     fn parameter_problem_roundtrip() {
