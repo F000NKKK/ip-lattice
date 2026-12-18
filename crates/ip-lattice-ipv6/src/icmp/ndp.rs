@@ -72,10 +72,15 @@ impl core::iter::FusedIterator for Options<'_> {}
 /// Neighbor Discovery message kinds and fixed header sizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageKind {
+    /// A host requests a Router Advertisement.
     RouterSolicitation,
+    /// A router announces link parameters and prefixes.
     RouterAdvertisement,
+    /// A node requests address resolution or checks reachability.
     NeighborSolicitation,
+    /// A node announces its link-layer address or answers a solicitation.
     NeighborAdvertisement,
+    /// A router informs a host of a better first hop.
     Redirect,
 }
 
@@ -119,7 +124,11 @@ impl<'a> MessageRef<'a> {
         if bytes.len() < header_len || bytes[1] != 0 {
             return None;
         }
-        Some(Self { bytes, kind, header_len })
+        Some(Self {
+            bytes,
+            kind,
+            header_len,
+        })
     }
 
     /// Message kind.
@@ -192,7 +201,9 @@ mod tests {
 
     #[test]
     fn router_advertisement_fields() {
-        let bytes = [134, 0, 0, 0, 64, 0xc0, 0x07, 0x08, 0, 0, 0x75, 0x30, 0, 0, 3, 0xe8];
+        let bytes = [
+            134, 0, 0, 0, 64, 0xc0, 0x07, 0x08, 0, 0, 0x75, 0x30, 0, 0, 3, 0xe8,
+        ];
         let message = MessageRef::parse(&bytes).unwrap();
         assert_eq!(
             message.router_advertisement(),
@@ -206,7 +217,12 @@ mod tests {
             })
         );
         let solicitation = [133, 0, 0, 0, 0, 0, 0, 0];
-        assert!(MessageRef::parse(&solicitation).unwrap().router_advertisement().is_none());
+        assert!(
+            MessageRef::parse(&solicitation)
+                .unwrap()
+                .router_advertisement()
+                .is_none()
+        );
     }
 
     #[test]
@@ -268,7 +284,10 @@ mod tests {
         let second = options.next().unwrap().unwrap();
         assert_eq!(second.option_type(), 99);
         assert_eq!(second.bytes().as_ptr(), bytes[8..].as_ptr());
-        assert_eq!(options.next().unwrap().unwrap_err(), OptionError::ZeroLength);
+        assert_eq!(
+            options.next().unwrap().unwrap_err(),
+            OptionError::ZeroLength
+        );
         assert!(options.next().is_none());
         for input in [&[1][..], &[1, 2, 0, 0][..]] {
             let mut options = Options::new(input);
