@@ -202,9 +202,102 @@ impl<'a> Ipv6PacketRef<'a> {
     }
 }
 
+/// Mutable IPv6 packet with a validated base header and fixed payload range.
+///
+/// Extension headers and upper-layer checksums are not validated or repaired
+/// by address or payload edits.
+pub struct Ipv6PacketMut<'a> {
+    bytes: &'a mut [u8],
+}
+
+impl<'a> Ipv6PacketMut<'a> {
+    /// Validates the base packet and excludes trailing padding.
+    pub fn parse(bytes: &'a mut [u8]) -> Result<Self, PacketError> {
+        let len = Ipv6PacketRef::parse(bytes)?.bytes().len();
+        Ok(Self {
+            bytes: &mut bytes[..len],
+        })
+    }
+
+    /// Borrows the validated base packet without reparsing.
+    pub fn view(&self) -> Ipv6PacketRef<'_> {
+        Ipv6PacketRef { bytes: self.bytes }
+    }
+
+    /// Borrows the base payload, including any extension headers.
+    /// Extension traversal must be checked again after editing.
+    pub fn payload_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes[HEADER_LEN..]
+    }
+
+    /// Updates the hop limit.
+    pub fn set_hop_limit(&mut self, hop_limit: u8) {
+        self.bytes[7] = hop_limit;
+    }
+
+    /// Updates the source address.
+    pub fn set_source(&mut self, address: Ipv6Address) {
+        self.bytes[8..24].copy_from_slice(&std::net::Ipv6Addr::from(address).octets());
+    }
+
+    /// Updates the destination address.
+    pub fn set_destination(&mut self, address: Ipv6Address) {
+        self.bytes[24..40].copy_from_slice(&std::net::Ipv6Addr::from(address).octets());
+    }
+
+    /// Updates the traffic class without changing version or flow label.
+    pub fn set_traffic_class(&mut self, traffic_class: u8) {
+        self.bytes[0] = (self.bytes[0] & 0xf0) | (traffic_class >> 4);
+        self.bytes[1] = (self.bytes[1] & 0x0f) | (traffic_class << 4);
+    }
+
+    /// Updates the flow label, returning false without editing if it exceeds 20 bits.
+    pub fn set_flow_label(&mut self, flow_label: u32) -> bool {
+        if flow_label > 0xfffff {
+            return false;
+        }
+        let bytes = flow_label.to_be_bytes();
+        self.bytes[1] = (self.bytes[1] & 0xf0) | bytes[1];
+        self.bytes[2..4].copy_from_slice(&bytes[2..4]);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutable_view_preserves_base_structure_and_padding() {
+        let mut bytes = [0; 48];
+        bytes[0] = 0x60;
+        bytes[5] = 4;
+        bytes[6] = 17;
+        bytes[47] = 99;
+        let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+        {
+            let mut packet = Ipv6PacketMut::parse(&mut bytes).unwrap();
+            packet.set_source(source);
+            packet.set_destination(destination);
+            packet.set_hop_limit(63);
+            assert!(packet.set_flow_label(0xabcde));
+            packet.set_traffic_class(0xf3);
+            assert!(!packet.set_flow_label(0x100000));
+            packet.payload_mut().fill(42);
+            let view = packet.view();
+            assert_eq!(view.source(), source);
+            assert_eq!(view.destination(), destination);
+            assert_eq!(view.hop_limit(), 63);
+            assert_eq!(view.traffic_class(), 0xf3);
+            assert_eq!(view.flow_label(), 0xabcde);
+            assert_eq!(view.payload(), &[42; 4]);
+            assert_eq!(view.bytes()[0] >> 4, 6);
+            assert_eq!(view.next_header(), 17);
+        }
+        assert_eq!(bytes[47], 99);
+        assert!(Ipv6PacketRef::parse(&bytes).is_ok());
+    }
 
     #[test]
     fn trims_padding_and_borrows_payload() {
