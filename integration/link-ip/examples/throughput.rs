@@ -64,7 +64,7 @@ fn main() {
                 let mut initial = pool.try_acquire().unwrap();
                 initial.as_mut().fill(0x5a);
                 drop(initial);
-                let process = |owner: &mut [u8]| {
+                let encode = |owner: &mut [u8]| {
                     let payload = ethernet::encode_header(
                         owner,
                         MacAddress::new([2; 6]),
@@ -103,6 +103,8 @@ fn main() {
                             v6
                         ));
                     }
+                };
+                let decode = |owner: &[u8]| {
                     let frame = match ethernet::EthernetFrame::from_owner(owner) {
                         Ok(frame) => frame,
                         Err(_) => panic!("invalid encoded frame"),
@@ -120,6 +122,10 @@ fn main() {
                     }
                     black_box(frame.into_owner());
                 };
+                let process = |owner: &mut [u8]| {
+                    encode(owner);
+                    decode(owner);
+                };
                 let mut bytes = vec![0x5a; size];
                 let mut buffer = Buffer::new(vec![0x5a; size]);
                 let [vec_samples, buffer_samples, pool_samples] = measure_three(
@@ -133,10 +139,21 @@ fn main() {
                         black_box(owner.into_parts());
                     },
                 );
+                let mut encode_bytes = vec![0x5a; size];
+                let mut decode_bytes = vec![0x5a; size];
+                encode(&mut decode_bytes);
+                let [encode_samples, decode_samples, roundtrip_samples] = measure_three(
+                    || encode(black_box(encode_bytes.as_mut_slice())),
+                    || decode(black_box(decode_bytes.as_slice())),
+                    || process(black_box(bytes.as_mut_slice())),
+                );
                 for (name, samples) in [
                     ("vec-reuse", vec_samples),
                     ("buffer-reuse", buffer_samples),
                     ("slab-checkout", pool_samples),
+                    ("encode-only", encode_samples),
+                    ("decode-only", decode_samples),
+                    ("roundtrip-control", roundtrip_samples),
                 ] {
                     let ns = samples[3];
                     println!(
