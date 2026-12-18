@@ -13,7 +13,19 @@
 /// including when `initial` is close to `u64::MAX`.
 pub fn sum_words(data: &[u8], initial: u64) -> u64 {
     let mut acc = initial;
+    // Each batch contains at most 256 u32 words, so its independent
+    // accumulator cannot overflow. Carry propagation is needed only
+    // when merging a batch into the caller's arbitrary initial sum.
     let (quads, remainder) = data.as_chunks::<4>();
+    let (batches, quads) = quads.as_chunks::<256>();
+    for batch in batches {
+        let partial: u64 = batch
+            .iter()
+            .map(|word| u64::from(u32::from_be_bytes(*word)))
+            .sum();
+        let (sum, carry) = acc.overflowing_add(partial);
+        acc = sum + u64::from(carry);
+    }
     for quad in quads {
         let (sum, carry) = acc.overflowing_add(u64::from(u32::from_be_bytes(*quad)));
         acc = sum + u64::from(carry);
@@ -78,6 +90,23 @@ mod tests {
                     let partial = sum_words(&bytes[..boundary], initial);
                     assert_eq!(checksum(&bytes[boundary..], partial), !reference);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn batched_sum_matches_word_reference() {
+        let data = [0xff; 4099];
+        for length in [1023, 1024, 1025, 2047, 2048, 2049, 4099] {
+            for initial in [0, 1, u64::MAX - 1, u64::MAX] {
+                let mut reference = u64::from(fold(initial));
+                for word in data[..length].chunks(2) {
+                    reference += u64::from(u16::from_be_bytes([
+                        word[0],
+                        *word.get(1).unwrap_or(&0),
+                    ]));
+                }
+                assert_eq!(checksum(&data[..length], initial), !fold(reference));
             }
         }
     }
