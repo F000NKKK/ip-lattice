@@ -483,6 +483,12 @@ pub enum ValidationError {
     Checksum,
     /// A structurally invalid option was encountered.
     Options(OptionError),
+    /// A source address violates a message-specific rule.
+    SourceAddress,
+    /// A target address is multicast.
+    TargetAddress,
+    /// A solicited advertisement was sent to a multicast destination.
+    SolicitedMulticast,
 }
 
 /// Borrowed NDP message with a validated fixed header.
@@ -555,6 +561,33 @@ impl<'a> MessageRef<'a> {
         Ok(source_link_layer)
     }
 
+    /// Checks basic address rules independent of local routing state.
+    /// DAD destination and option rules require additional validation.
+    pub fn validate_addresses(
+        &self,
+        source: ip_lattice_model::Ipv6Address,
+        destination: ip_lattice_model::Ipv6Address,
+    ) -> Result<(), ValidationError> {
+        let source = std::net::Ipv6Addr::from(source);
+        let destination = std::net::Ipv6Addr::from(destination);
+        if source.is_multicast()
+            || (matches!(self.kind, MessageKind::RouterAdvertisement | MessageKind::Redirect)
+                && !source.is_unicast_link_local())
+            || (self.kind == MessageKind::NeighborAdvertisement && source.is_unspecified())
+        {
+            return Err(ValidationError::SourceAddress);
+        }
+        if self.target().is_some_and(|target| std::net::Ipv6Addr::from(target).is_multicast()) {
+            return Err(ValidationError::TargetAddress);
+        }
+        if destination.is_multicast()
+            && self.neighbor_flags().is_some_and(|(_, solicited, _)| solicited)
+        {
+            return Err(ValidationError::SolicitedMulticast);
+        }
+        Ok(())
+    }
+
     /// Message kind.
     pub fn kind(&self) -> MessageKind {
         self.kind
@@ -622,6 +655,26 @@ impl<'a> MessageRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_basic_address_rules() {
+        let local = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+        let global = ip_lattice_model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let multicast = ip_lattice_model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 0, 0, 1]);
+        let mut bytes = [0; 24];
+        bytes[0] = 134;
+        let message = MessageRef::parse(&bytes[..16]).unwrap();
+        assert_eq!(message.validate_addresses(local, multicast), Ok(()));
+        assert_eq!(message.validate_addresses(global, multicast), Err(ValidationError::SourceAddress));
+        bytes[0] = 136;
+        bytes[4] = 0x40;
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.validate_addresses(local, multicast), Err(ValidationError::SolicitedMulticast));
+        bytes[4] = 0;
+        bytes[8] = 0xff;
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(message.validate_addresses(local, multicast), Err(ValidationError::TargetAddress));
+    }
 
     #[test]
     fn validates_common_receive_envelope() {
