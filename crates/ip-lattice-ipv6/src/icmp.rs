@@ -59,6 +59,15 @@ impl<'a> MessageRef<'a> {
         self.bytes.get(8..)
     }
 
+    /// Returns the Parameter Problem pointer for supported codes.
+    pub fn parameter_pointer(&self) -> Option<u32> {
+        if self.message_type() != 4 || self.code() > 2 {
+            return None;
+        }
+        let header = self.bytes.get(..8)?;
+        Some(u32::from_be_bytes([header[4], header[5], header[6], header[7]]))
+    }
+
     /// Returns the advertised next-hop MTU for Packet Too Big.
     pub fn next_hop_mtu(&self) -> Option<u32> {
         if self.message_type() != 2 || self.code() != 0 {
@@ -172,6 +181,30 @@ pub fn encode_destination_unreachable(
     header.fill(0);
     header[0] = 1;
     header[1] = code;
+    let value = message_checksum(bytes, source, destination).expect("validated message length");
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
+/// Encodes Parameter Problem in place, preserving the existing quote.
+/// Supports base codes 0 through 2. Invalid inputs leave the buffer unchanged.
+pub fn encode_parameter_problem(
+    bytes: &mut [u8],
+    code: u8,
+    pointer: u32,
+    source: Ipv6Address,
+    destination: Ipv6Address,
+) -> bool {
+    if code > 2 || u32::try_from(bytes.len()).is_err() {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header.fill(0);
+    header[0] = 4;
+    header[1] = code;
+    header[4..8].copy_from_slice(&pointer.to_be_bytes());
     let value = message_checksum(bytes, source, destination).expect("validated message length");
     bytes[2..4].copy_from_slice(&value.to_be_bytes());
     true
