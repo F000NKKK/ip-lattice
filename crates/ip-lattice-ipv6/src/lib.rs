@@ -211,6 +211,36 @@ pub struct Ipv6PacketMut<'a> {
 }
 
 impl<'a> Ipv6PacketMut<'a> {
+    /// Initializes a fixed IPv6 header in caller-owned storage.
+    ///
+    /// The payload is left untouched. Errors leave the buffer unchanged.
+    /// Jumbograms are not supported.
+    pub fn encode(
+        bytes: &'a mut [u8],
+        payload_len: usize,
+        source: Ipv6Address,
+        destination: Ipv6Address,
+        next_header: u8,
+        hop_limit: u8,
+    ) -> Result<Self, PacketError> {
+        let length = u16::try_from(payload_len).map_err(|_| PacketError::UnsupportedJumbo)?;
+        if length == 0 && next_header == 0 {
+            return Err(PacketError::UnsupportedJumbo);
+        }
+        let bytes = bytes
+            .get_mut(..HEADER_LEN + usize::from(length))
+            .ok_or(PacketError::Truncated)?;
+        bytes[..HEADER_LEN].fill(0);
+        bytes[0] = 0x60;
+        bytes[4..6].copy_from_slice(&length.to_be_bytes());
+        bytes[6] = next_header;
+        bytes[7] = hop_limit;
+        let mut packet = Self { bytes };
+        packet.set_source(source);
+        packet.set_destination(destination);
+        Ok(packet)
+    }
+
     /// Validates the base packet and excludes trailing padding.
     pub fn parse(bytes: &'a mut [u8]) -> Result<Self, PacketError> {
         let len = Ipv6PacketRef::parse(bytes)?.bytes().len();
@@ -266,6 +296,30 @@ impl<'a> Ipv6PacketMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_base_header_without_touching_payload_or_padding() {
+        let mut bytes = [42; 48];
+        let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+        for (length, protocol) in [(9, 17), (65536, 17), (usize::MAX, 17), (0, 0)] {
+            assert!(
+                Ipv6PacketMut::encode(&mut bytes, length, source, destination, protocol, 64)
+                    .is_err()
+            );
+            assert_eq!(bytes, [42; 48]);
+        }
+        let packet = Ipv6PacketMut::encode(&mut bytes, 4, source, destination, 17, 64).unwrap();
+        let view = packet.view();
+        assert_eq!(view.bytes().len(), 44);
+        assert_eq!(view.source(), source);
+        assert_eq!(view.destination(), destination);
+        assert_eq!(view.next_header(), 17);
+        assert_eq!(view.hop_limit(), 64);
+        assert_eq!(view.payload(), &[42; 4]);
+        assert_eq!(&bytes[44..], &[42; 4]);
+        assert!(Ipv6PacketRef::parse(&bytes).is_ok());
+    }
 
     #[test]
     fn mutable_view_preserves_base_structure_and_padding() {
