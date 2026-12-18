@@ -16,6 +16,9 @@ fuzz_target!(|input: &[u8]| {
         v4[0] = 0x45;
         v4[2..4].copy_from_slice(&length.to_be_bytes());
         packet_contract::check_packets(&v4);
+        v4[6..8].fill(0);
+        v4[9] = 1; // ICMPv4, unfragmented.
+        packet_contract::check_packets(&v4);
     }
     if input.len() >= 40 {
         let mut v6 = input[..input.len().min(40 + usize::from(u16::MAX))].to_vec();
@@ -23,5 +26,13 @@ fuzz_target!(|input: &[u8]| {
         v6[0] = 0x60;
         v6[4..6].copy_from_slice(&length.to_be_bytes());
         packet_contract::check_packets(&v6);
+        v6[6] = 58; // ICMPv6 directly after the base header.
+        packet_contract::check_packets(&v6);
+        if v6.len() >= 48 {
+            v6[6] = 0; // Hop-by-Hop header followed by ICMPv6.
+            v6[40] = 58;
+            v6[41] = 0;
+            packet_contract::check_packets(&v6);
+        }
     }
 });
