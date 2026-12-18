@@ -96,6 +96,24 @@ pub fn encode_packet_too_big(bytes: &mut [u8], mtu: u16) -> bool {
     true
 }
 
+/// Encodes Time Exceeded in place, preserving the existing quoted packet.
+/// Code 0 denotes TTL expiration; code 1 denotes reassembly timeout.
+/// Invalid codes or short buffers leave the message unchanged.
+pub fn encode_time_exceeded(bytes: &mut [u8], code: u8) -> bool {
+    if code > 1 {
+        return false;
+    }
+    let Some(header) = bytes.get_mut(..8) else {
+        return false;
+    };
+    header.fill(0);
+    header[0] = 11;
+    header[1] = code;
+    let value = checksum(bytes, 0);
+    bytes[2..4].copy_from_slice(&value.to_be_bytes());
+    true
+}
+
 /// Mutable common ICMP header borrowing caller-owned storage.
 pub struct MessageMut<'a> {
     bytes: &'a mut [u8],
@@ -133,6 +151,24 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_exceeded_preserves_quote_and_rejects_invalid_input() {
+        let mut bytes = [42; 31];
+        assert!(!encode_time_exceeded(&mut bytes, 2));
+        assert!(!encode_time_exceeded(&mut bytes[..7], 0));
+        assert_eq!(bytes, [42; 31]);
+        for code in 0..=1 {
+            assert!(encode_time_exceeded(&mut bytes, code));
+            let message = MessageRef::parse(&bytes).unwrap();
+            assert_eq!(message.message_type(), 11);
+            assert_eq!(message.code(), code);
+            assert!(message.verify_checksum());
+            assert_eq!(message.quoted_packet().unwrap(), &[42; 23]);
+            assert_eq!(message.quoted_packet().unwrap().as_ptr(), bytes[8..].as_ptr());
+            assert_eq!(&bytes[4..8], &[0; 4]);
+        }
+    }
 
     #[test]
     fn encodes_mtu_error_without_moving_quote() {
