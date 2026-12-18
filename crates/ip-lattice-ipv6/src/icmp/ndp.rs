@@ -26,6 +26,43 @@ pub struct PrefixInformation {
     pub prefix: ip_lattice_model::Ipv6Address,
 }
 
+const RDNSS_OPTION: u8 = 25;
+const RDNSS_HEADER_LEN: usize = 8;
+const IPV6_ADDRESS_LEN: usize = 16;
+
+fn rdnss_server_bytes(bytes: &[u8]) -> Option<&[[u8; IPV6_ADDRESS_LEN]]> {
+    let (addresses, remainder) = bytes
+        .get(RDNSS_HEADER_LEN..)?
+        .as_chunks::<IPV6_ADDRESS_LEN>();
+    (!addresses.is_empty() && remainder.is_empty()).then_some(addresses)
+}
+
+/// Borrowed Recursive DNS Server (RDNSS) option from RFC 8106.
+#[derive(Debug, Clone, Copy)]
+pub struct RecursiveDnsServers<'a> {
+    lifetime: u32,
+    addresses: &'a [[u8; IPV6_ADDRESS_LEN]],
+}
+
+impl<'a> RecursiveDnsServers<'a> {
+    /// Lifetime in seconds. Zero withdraws the servers; `u32::MAX` is infinite.
+    pub fn lifetime(&self) -> u32 {
+        self.lifetime
+    }
+
+    /// The original server addresses as network-order octets, in wire order.
+    pub fn address_octets(&self) -> &'a [[u8; IPV6_ADDRESS_LEN]] {
+        self.addresses
+    }
+
+    /// Iterates over decoded addresses without allocating.
+    pub fn addresses(&self) -> impl ExactSizeIterator<Item = ip_lattice_model::Ipv6Address> + 'a {
+        self.addresses
+            .iter()
+            .map(|&octets| std::net::Ipv6Addr::from(octets).into())
+    }
+}
+
 /// A borrowed NDP option, including its type and length fields.
 #[derive(Debug, Clone, Copy)]
 pub struct OptionRef<'a> {
@@ -74,6 +111,20 @@ impl<'a> OptionRef<'a> {
             valid_lifetime: u32::from_be_bytes(bytes[4..8].try_into().ok()?),
             preferred_lifetime: u32::from_be_bytes(bytes[8..12].try_into().ok()?),
             prefix: std::net::Ipv6Addr::from(octets).into(),
+        })
+    }
+
+    /// Borrows a correctly sized RDNSS option with at least one address.
+    /// This does not install resolver configuration or validate address scope.
+    pub fn recursive_dns_servers(&self) -> Option<RecursiveDnsServers<'a>> {
+        if self.option_type() != RDNSS_OPTION {
+            return None;
+        }
+        let addresses = rdnss_server_bytes(self.bytes)?;
+        let lifetime = u32::from_be_bytes(self.bytes[4..8].try_into().ok()?);
+        Some(RecursiveDnsServers {
+            lifetime,
+            addresses,
         })
     }
 
@@ -149,6 +200,25 @@ pub fn encode_prefix_information(bytes: &mut [u8], prefix: PrefixInformation) ->
     option[4..8].copy_from_slice(&prefix.valid_lifetime.to_be_bytes());
     option[8..12].copy_from_slice(&prefix.preferred_lifetime.to_be_bytes());
     option[16..32].copy_from_slice(&std::net::Ipv6Addr::from(prefix.prefix).octets());
+    true
+}
+
+/// Writes an RDNSS header around one or more already encoded IPv6 addresses.
+///
+/// The buffer must be exactly eight header bytes followed by a nonempty
+/// sequence of 16-byte addresses (at most 127). Addresses are not copied;
+/// invalid lengths leave the entire buffer unchanged.
+pub fn encode_recursive_dns_servers(bytes: &mut [u8], lifetime: u32) -> bool {
+    let Some(units) = option_units(bytes.len()) else {
+        return false;
+    };
+    if rdnss_server_bytes(bytes).is_none() {
+        return false;
+    }
+    bytes[0] = RDNSS_OPTION;
+    bytes[1] = units;
+    bytes[2..4].fill(0);
+    bytes[4..8].copy_from_slice(&lifetime.to_be_bytes());
     true
 }
 

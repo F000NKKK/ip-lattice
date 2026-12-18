@@ -163,3 +163,69 @@ fn envelope_scans_past_source_link_layer_address_before_applying_address_rules()
     );
     assert_eq!(ndp(&wrong_source).unwrap_err(), NdpError::AddressRules);
 }
+
+#[test]
+fn router_advertisement_borrows_ordered_dns_servers() {
+    let mut advertisement = [0; 56];
+    let [first, second] = [LINK_LOCAL, GLOBAL];
+    advertisement[24..40].copy_from_slice(&std::net::Ipv6Addr::from(first).octets());
+    advertisement[40..56].copy_from_slice(&std::net::Ipv6Addr::from(second).octets());
+    assert!(ndp::encode_recursive_dns_servers(
+        &mut advertisement[16..],
+        600
+    ));
+    assert_eq!(&advertisement[16..24], &[25, 5, 0, 0, 0, 0, 2, 88]);
+    advertisement[0] = 134;
+
+    let wire = packet(&advertisement, LINK_LOCAL, ALL_NODES, 255);
+    let ra = ndp(&wire).unwrap().unwrap();
+    let option = ra.options().next().unwrap().unwrap();
+    let dns = option.recursive_dns_servers().unwrap();
+    assert_eq!(dns.lifetime(), 600);
+    assert_eq!(
+        dns.address_octets().as_ptr().cast::<u8>(),
+        wire[64..].as_ptr()
+    );
+    let mut addresses = dns.addresses();
+    assert_eq!(addresses.len(), 2);
+    assert_eq!(addresses.next(), Some(first));
+    assert_eq!(addresses.next(), Some(second));
+    assert_eq!(addresses.next(), None);
+}
+
+#[test]
+fn rdnss_rejects_empty_partial_and_out_of_range_address_lists() {
+    const MAX_OPTION: usize = 8 + 16 * 127;
+    let input = [0xa5; MAX_OPTION + 16];
+    for size in [0, 7, 8, 16, 23, 25, MAX_OPTION + 16] {
+        let mut bytes = input;
+        assert!(!ndp::encode_recursive_dns_servers(&mut bytes[..size], 0));
+        assert_eq!(bytes, input);
+    }
+    for units in [1, 2, 4] {
+        let mut bytes = [0; 32];
+        bytes[..2].copy_from_slice(&[25, units]);
+        assert!(
+            ndp::Options::new(&bytes)
+                .next()
+                .unwrap()
+                .unwrap()
+                .recursive_dns_servers()
+                .is_none()
+        );
+    }
+    let mut bytes = input;
+    assert!(ndp::encode_recursive_dns_servers(
+        &mut bytes[..MAX_OPTION],
+        u32::MAX
+    ));
+    let option = ndp::Options::new(&bytes[..MAX_OPTION])
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(option.bytes()[1], 255);
+    let dns = option.recursive_dns_servers().unwrap();
+    assert_eq!(dns.lifetime(), u32::MAX);
+    assert_eq!(dns.addresses().len(), 127);
+    assert_eq!(&bytes[8..], &input[8..]);
+}
