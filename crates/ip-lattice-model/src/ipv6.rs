@@ -113,8 +113,7 @@ mod tests {
             assert!(network.contains(address));
             assert!(network.contains(network.network_address()));
             if length > 0 {
-                let outside =
-                    Ipv6Address::from(Ipv6Addr::from(expected ^ (1 << (128 - length))));
+                let outside = Ipv6Address::from(Ipv6Addr::from(expected ^ (1 << (128 - length))));
                 assert!(!network.contains(outside));
             }
         }

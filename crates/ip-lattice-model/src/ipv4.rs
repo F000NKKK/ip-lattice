@@ -104,8 +104,7 @@ mod tests {
             assert!(network.contains(address));
             assert!(network.contains(network.network_address()));
             if length > 0 {
-                let outside =
-                    Ipv4Address::from(Ipv4Addr::from(expected ^ (1 << (32 - length))));
+                let outside = Ipv4Address::from(Ipv4Addr::from(expected ^ (1 << (32 - length))));
                 assert!(!network.contains(outside));
             }
         }

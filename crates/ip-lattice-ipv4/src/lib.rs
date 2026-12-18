@@ -184,9 +184,17 @@ mod tests {
         assert!(packet.verify_header_checksum());
         bytes[24] ^= 1;
         bytes[31] ^= 1;
-        assert!(Ipv4PacketRef::parse(&bytes).unwrap().verify_header_checksum());
+        assert!(
+            Ipv4PacketRef::parse(&bytes)
+                .unwrap()
+                .verify_header_checksum()
+        );
         bytes[20] ^= 1;
-        assert!(!Ipv4PacketRef::parse(&bytes).unwrap().verify_header_checksum());
+        assert!(
+            !Ipv4PacketRef::parse(&bytes)
+                .unwrap()
+                .verify_header_checksum()
+        );
     }
 
     #[test]
