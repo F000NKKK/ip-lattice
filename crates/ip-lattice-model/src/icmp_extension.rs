@@ -44,15 +44,7 @@ impl<'a> ExtensionRef<'a> {
         if bytes[2..4] != [0, 0] && crate::checksum::checksum(bytes, 0) != 0 {
             return None;
         }
-        let mut tail = &bytes[4..];
-        while !tail.is_empty() {
-            let header = tail.first_chunk::<4>()?;
-            let len = usize::from(u16::from_be_bytes([header[0], header[1]]));
-            if len < 4 || !len.is_multiple_of(4) {
-                return None;
-            }
-            tail = tail.get(len..)?;
-        }
+        validate_objects(&bytes[4..])?;
         Some(Self { bytes })
     }
 
@@ -79,9 +71,71 @@ impl<'a> ExtensionRef<'a> {
     }
 }
 
+/// Writes an object header in place, preserving its existing payload.
+/// Invalid lengths leave the entire object unchanged.
+pub fn encode_object(bytes: &mut [u8], class_num: u8, c_type: u8) -> bool {
+    let Ok(len) = u16::try_from(bytes.len()) else {
+        return false;
+    };
+    if len < 4 || !len.is_multiple_of(4) {
+        return false;
+    }
+    let [high, low] = len.to_be_bytes();
+    bytes[..4].copy_from_slice(&[high, low, class_num, c_type]);
+    true
+}
+
+/// Finalizes an extension header and checksum over pre-encoded objects.
+/// Invalid object boundaries leave the entire buffer unchanged.
+pub fn encode_extension(bytes: &mut [u8]) -> bool {
+    if bytes.len() < 8 || validate_objects(&bytes[4..]).is_none() {
+        return false;
+    }
+    bytes[..4].copy_from_slice(&[0x20, 0, 0, 0]);
+    let checksum = crate::checksum::checksum(bytes, 0);
+    let checksum = if checksum == 0 { u16::MAX } else { checksum };
+    bytes[2..4].copy_from_slice(&checksum.to_be_bytes());
+    true
+}
+
+fn validate_objects(mut tail: &[u8]) -> Option<()> {
+    while !tail.is_empty() {
+        let header = tail.first_chunk::<4>()?;
+        let len = usize::from(u16::from_be_bytes([header[0], header[1]]));
+        if len < 4 || !len.is_multiple_of(4) {
+            return None;
+        }
+        tail = tail.get(len..)?;
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encode_preserves_payload_and_rejects_invalid_lengths() {
+        let mut bytes = [0x5a; 16];
+        assert!(encode_object(&mut bytes[4..8], 1, 2));
+        assert!(encode_object(&mut bytes[8..], 3, 4));
+        assert!(encode_extension(&mut bytes));
+        assert_eq!(crate::checksum::checksum(&bytes, 0), 0);
+        let extension = ExtensionRef::parse(&bytes).unwrap();
+        assert_eq!(
+            extension.object_views().nth(1).unwrap().payload(),
+            &[0x5a; 4]
+        );
+        for len in [0, 1, 3, 5, 7] {
+            let mut invalid = [0x5a; 8];
+            assert!(!encode_object(&mut invalid[..len], 1, 2));
+            assert_eq!(invalid, [0x5a; 8]);
+        }
+        bytes[9] = 3;
+        let before = bytes;
+        assert!(!encode_extension(&mut bytes));
+        assert_eq!(bytes, before);
+    }
 
     #[test]
     fn extension_objects_borrow_original_storage() {
