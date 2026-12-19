@@ -1347,6 +1347,31 @@ mod tests {
     }
 
     #[test]
+    fn envelope_scan_finds_source_option_at_every_position() {
+        let address = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+        let mut bytes = [0; 8 + 64 * 8];
+        for position in 0..64 {
+            let (options, remainder) = bytes[8..].as_chunks_mut::<8>();
+            assert!(remainder.is_empty());
+            for (index, option) in options.iter_mut().enumerate() {
+                option[0] = if index == position { 1 } else { 250 };
+                option[1] = 1;
+            }
+            assert!(encode_message(
+                &mut bytes,
+                MessageFields::RouterSolicitation,
+                address,
+                address,
+            ));
+            let message = MessageRef::parse(&bytes).unwrap();
+            assert_eq!(
+                message.check_envelope(address, address, 255, false),
+                Ok(true)
+            );
+        }
+    }
+
+    #[test]
     fn envelope_scan_matches_iterator_at_every_truncation() {
         let address = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
         let mut bytes = [0; 8 + 2040 + 8];
