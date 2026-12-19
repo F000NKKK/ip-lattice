@@ -156,7 +156,7 @@ fn lease_lifecycle() {
 }
 
 fn parallel_lifecycle<const OWNED: bool, const FULL: bool>() {
-    use std::sync::Barrier;
+    use std::sync::{Barrier, OnceLock};
     use std::thread;
 
     const SIZE: usize = 1514;
@@ -168,10 +168,10 @@ fn parallel_lifecycle<const OWNED: bool, const FULL: bool>() {
                 .map(|_| SlabPool::new(layout, if shared { workers } else { 1 }).unwrap())
                 .collect();
             let ready = Barrier::new(workers + 1);
-            let start = Barrier::new(workers + 1);
             let mut samples = [0.0; 7];
             for sample in &mut samples {
                 *sample = thread::scope(|scope| {
+                    let start = OnceLock::new();
                     let mut handles = Vec::with_capacity(workers);
                     for worker in 0..workers {
                         let pool = &pools[if shared { 0 } else { worker }];
@@ -196,8 +196,7 @@ fn parallel_lifecycle<const OWNED: bool, const FULL: bool>() {
                                 }
                             }
                             ready.wait();
-                            start.wait();
-                            let began = Instant::now();
+                            let began: &Instant = start.wait();
                             for _ in 0..iterations {
                                 if OWNED {
                                     let lease = pool.try_acquire().unwrap();
@@ -219,7 +218,7 @@ fn parallel_lifecycle<const OWNED: bool, const FULL: bool>() {
                         }));
                     }
                     ready.wait();
-                    start.wait();
+                    start.set(Instant::now()).unwrap();
                     let elapsed = handles
                         .into_iter()
                         .map(|handle| handle.join().unwrap())
@@ -237,6 +236,7 @@ fn parallel_lifecycle<const OWNED: bool, const FULL: bool>() {
 }
 
 fn main() {
+    println!("available parallelism: {:?}", std::thread::available_parallelism());
     parallel_lifecycle::<false, false>();
     parallel_lifecycle::<true, false>();
     parallel_lifecycle::<false, true>();
