@@ -187,6 +187,60 @@ fuzz_target!(|input: &[u8]| {
         ));
     }
 
+    // RFC 4884: arbitrary malformed structures and valid in-place roundtrips.
+    {
+        use ip_lattice::model::icmp_extension::{ExtensionRef, encode_object};
+        use ip_lattice::{ipv4, ipv6};
+
+        if let Some(extension) = ExtensionRef::parse(input) {
+            let mut offset = 4;
+            for object in extension.object_views() {
+                assert_eq!(object.bytes().as_ptr(), input[offset..].as_ptr());
+                assert_eq!(object.payload(), &object.bytes()[4..]);
+                offset += object.bytes().len();
+            }
+            assert_eq!(offset, input.len());
+        }
+        let count = input.len().min(1024) / 4;
+        let quote_len = 128 + usize::from(seed[0] % 32) * 8;
+        let mut bytes = vec![0; 8 + quote_len + 4 + 8 * (count + 1)];
+        let quote_end = 8 + quote_len;
+        for (index, byte) in bytes[8..quote_end].iter_mut().enumerate() {
+            *byte = input.get(index).copied().unwrap_or(seed[1]);
+        }
+        for (index, object) in bytes[quote_end + 4..].chunks_exact_mut(8).enumerate() {
+            let data = input.get(index * 4..index * 4 + 4).unwrap_or(&seed[..4]);
+            object[4..].copy_from_slice(data);
+            assert!(encode_object(object, seed[2], seed[3]));
+        }
+        let original = bytes.clone();
+        let address = ip_lattice::model::Ipv6Address::new([0; 8]);
+        for version in [4, 6] {
+            if version == 4 {
+                assert!(ipv4::icmp::encode_time_exceeded(&mut bytes, 0));
+                assert!(ipv4::icmp::encode_extended_quote(&mut bytes, quote_len));
+                let message = ipv4::icmp::MessageRef::parse(&bytes).unwrap();
+                assert!(message.verify_checksum());
+                let (quote, extension) = message.extended_quote().unwrap();
+                assert_eq!(quote, &original[8..quote_end]);
+                assert_eq!(extension.object_views().count(), count + 1);
+            } else {
+                assert!(ipv6::icmp::encode_time_exceeded(&mut bytes, 0, address, address));
+                assert!(ipv6::icmp::encode_extended_quote(&mut bytes, quote_len, address, address));
+                let message = ipv6::icmp::MessageRef::parse(&bytes).unwrap();
+                assert!(message.verify_checksum(address, address));
+                let (quote, extension) = message.extended_quote().unwrap();
+                assert_eq!(quote, &original[8..quote_end]);
+                assert_eq!(extension.object_views().count(), count + 1);
+            }
+            assert_eq!(&bytes[quote_end + 4..], &original[quote_end + 4..]);
+            let before = bytes.clone();
+            assert!(!ipv4::icmp::encode_extended_quote(&mut bytes, quote_len + 1));
+            assert!(!ipv6::icmp::encode_extended_quote(&mut bytes, quote_len + 1, address, address));
+            assert_eq!(bytes, before);
+        }
+    }
+
     // Exercise valid checksums and in-place Echo Request -> Reply conversion,
     // including odd lengths and arbitrary payload contents.
     if input.len() >= 8 {
