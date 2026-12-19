@@ -192,6 +192,37 @@ pub fn encode_parameter_problem(
     code <= 2 && encode_header(bytes, 4, code, pointer.to_be_bytes(), source, destination)
 }
 
+/// Finalizes an RFC 4884 error message with pre-encoded extension objects.
+///
+/// Supports Destination Unreachable and Time Exceeded. The quote length
+/// includes padding and must be a multiple of eight. Effective pseudo-header
+/// addresses are supplied explicitly. Invalid inputs leave the buffer unchanged.
+pub fn encode_extended_quote(
+    bytes: &mut [u8],
+    quote_len: usize,
+    source: Ipv6Address,
+    destination: Ipv6Address,
+) -> bool {
+    if quote_len < 128 || !quote_len.is_multiple_of(8) || u32::try_from(bytes.len()).is_err() {
+        return false;
+    }
+    let Ok(units) = u8::try_from(quote_len / 8) else {
+        return false;
+    };
+    if !matches!(bytes.first(), Some(1 | 3)) {
+        return false;
+    }
+    let Some(extension) = bytes.get_mut(8 + quote_len..) else {
+        return false;
+    };
+    if !ip_lattice_model::icmp_extension::encode_extension(extension) {
+        return false;
+    }
+    bytes[4] = units;
+    update_checksum(bytes, source, destination);
+    true
+}
+
 fn encode_header(
     bytes: &mut [u8],
     message_type: u8,
@@ -277,6 +308,35 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encode_extended_quote_roundtrip() {
+        let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+        let mut bytes = [0x5a; 144];
+        assert!(encode_time_exceeded(&mut bytes, 1, source, destination));
+        assert!(ip_lattice_model::icmp_extension::encode_object(
+            &mut bytes[136..],
+            1,
+            1
+        ));
+        assert!(encode_extended_quote(&mut bytes, 128, source, destination));
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert!(message.verify_checksum(source, destination));
+        assert_eq!(message.code(), 1);
+        let (quote, extension) = message.extended_quote().unwrap();
+        assert_eq!(quote, &[0x5a; 128]);
+        assert_eq!(extension.object_views().count(), 1);
+        let before = bytes;
+        for len in [0, 120, 129, 136, 2048, usize::MAX] {
+            assert!(!encode_extended_quote(&mut bytes, len, source, destination));
+            assert_eq!(bytes, before);
+        }
+        bytes[137] = 3;
+        let before = bytes;
+        assert!(!encode_extended_quote(&mut bytes, 128, source, destination));
+        assert_eq!(bytes, before);
+    }
 
     #[test]
     fn extended_quote_preserves_original_storage() {
