@@ -64,7 +64,9 @@ fn ndp_throughput() {
         let mut packet =
             ipv6::Ipv6PacketMut::encode(&mut bytes, size - 40, source, destination, 58, 255)
                 .unwrap();
-        for option in packet.payload_mut()[8..].chunks_exact_mut(8) {
+        let (options, remainder) = packet.payload_mut()[8..].as_chunks_mut::<8>();
+        assert!(remainder.is_empty());
+        for option in options {
             // Unknown options are ignored by receivers but still traversed.
             option[0] = 250;
             option[1] = 1;
