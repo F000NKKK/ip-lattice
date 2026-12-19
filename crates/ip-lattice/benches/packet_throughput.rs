@@ -218,6 +218,20 @@ fn icmp_extension_throughput() {
         measure("icmp ext parse", size - 136, || {
             black_box(ExtensionRef::parse(black_box(&bytes[136..])).unwrap());
         });
+        let extension = ExtensionRef::parse(&bytes[136..]).unwrap();
+        measure("icmp ext objects only", size - 136, || {
+            for object in black_box(extension).object_views() {
+                black_box((object.class_num(), object.c_type(), object.payload()));
+            }
+        });
+        measure("icmp ext checksum only", size - 136, || {
+            black_box(model::checksum::checksum(black_box(&bytes[136..]), 0));
+        });
+        let mut omitted = bytes[136..].to_vec();
+        omitted[2..4].fill(0);
+        measure("icmp ext structure only", size - 136, || {
+            black_box(ExtensionRef::parse(black_box(&omitted)).unwrap());
+        });
         measure("icmp ext parse+objects", size - 136, || {
             let extension = ExtensionRef::parse(black_box(&bytes[136..])).unwrap();
             for object in extension.object_views() {
