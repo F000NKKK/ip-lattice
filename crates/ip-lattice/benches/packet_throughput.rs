@@ -86,7 +86,9 @@ fn ndp_scan_comparison(bytes: &[u8]) {
         start.elapsed().as_secs_f64() * 1e9 / 200_000.0
     }
 
-    assert_eq!(iterator_scan(bytes), direct_scan(bytes));
+    let expected = iterator_scan(bytes);
+    assert_eq!(expected, direct_scan(bytes));
+    println!("ndp scan A/B source link-layer present: {}", expected.unwrap());
     let iterator = || {
         black_box(iterator_scan(black_box(bytes))).unwrap();
     };
@@ -151,6 +153,12 @@ fn ndp_throughput() {
                 .is_some()
         );
         ndp_scan_comparison(&bytes[48..]);
+        if size > 48 {
+            // Exercise a positive match followed by the remaining options.
+            bytes[48] = 1;
+            ndp_scan_comparison(&bytes[48..]);
+            bytes[48] = 250;
+        }
         measure("ndp encode", size, || {
             assert!(ndp::encode_message(
                 black_box(&mut bytes[40..]),
