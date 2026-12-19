@@ -54,11 +54,34 @@ impl<'a> MessageRef<'a> {
 
     /// Borrows the quoted original packet from a supported error message.
     /// The quote may be truncated and is not validated as a complete IP packet.
+    /// RFC 4884 extensions, when present, are included in this raw tail.
     pub fn quoted_packet(&self) -> Option<&'a [u8]> {
         if !matches!(self.message_type(), 1..=4) {
             return None;
         }
         self.bytes.get(8..)
+    }
+
+    /// Separates an explicitly length-delimited RFC 4884 quote and extension.
+    ///
+    /// The quote includes any alignment padding. Returns None for legacy
+    /// zero-length fields, unsupported types, or malformed extensions.
+    /// The outer ICMPv6 checksum must be verified separately.
+    pub fn extended_quote(
+        &self,
+    ) -> Option<(&'a [u8], ip_lattice_model::icmp_extension::ExtensionRef<'a>)> {
+        if !matches!(self.message_type(), 1 | 3) {
+            return None;
+        }
+        let length = usize::from(*self.bytes.get(4)?) * 8;
+        if length < 128 {
+            return None;
+        }
+        let (quote, extension) = self.bytes.get(8..)?.split_at_checked(length)?;
+        Some((
+            quote,
+            ip_lattice_model::icmp_extension::ExtensionRef::parse(extension)?,
+        ))
     }
 
     /// Returns the Parameter Problem pointer for supported codes.
@@ -254,6 +277,38 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_quote_preserves_original_storage() {
+        let mut bytes = [0; 144];
+        bytes[4] = 16;
+        bytes[136..].copy_from_slice(&[0x20, 0, 0, 0, 0, 4, 1, 1]);
+        for kind in [1, 3] {
+            bytes[0] = kind;
+            let message = MessageRef::parse(&bytes).unwrap();
+            let (quote, extension) = message.extended_quote().unwrap();
+            assert_eq!(quote.len(), 128);
+            assert_eq!(quote.as_ptr(), bytes[8..].as_ptr());
+            assert_eq!(extension.bytes().as_ptr(), bytes[136..].as_ptr());
+            for len in 4..144 {
+                assert!(
+                    MessageRef::parse(&bytes[..len])
+                        .unwrap()
+                        .extended_quote()
+                        .is_none()
+                );
+            }
+        }
+        for kind in [2, 4, 128, 129] {
+            bytes[0] = kind;
+            assert!(MessageRef::parse(&bytes).unwrap().extended_quote().is_none());
+        }
+        bytes[0] = 1;
+        for length in [0, 15, 17, 255] {
+            bytes[4] = length;
+            assert!(MessageRef::parse(&bytes).unwrap().extended_quote().is_none());
+        }
+    }
 
     #[test]
     fn parameter_problem_roundtrip() {
