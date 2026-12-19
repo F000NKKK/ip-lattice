@@ -303,3 +303,94 @@ fn ndp_pooled_roundtrip() {
     drop(lease);
     assert_eq!(COUNT.with(|count| count.replace(None).unwrap()), 0);
 }
+
+#[test]
+fn extended_icmp_pooled_roundtrip() {
+    use mem_materia::{Buffer, native::SlabPool};
+    use model::icmp_extension::encode_object;
+
+    let pool = SlabPool::new(Layout::from_size_align(256, 64).unwrap(), 1).unwrap();
+    let v4 = model::Ipv4Address::new(192, 0, 2, 1);
+    let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+    let tags = [
+        ethernet::VlanTag::new(ethernet::EtherType::SERVICE_VLAN, 100).unwrap(),
+        ethernet::VlanTag::new(ethernet::EtherType::VLAN, 200).unwrap(),
+    ];
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    COUNT.with(|count| count.set(Some(0)));
+    for _ in 0..64 {
+        for depth in 0..=2 {
+            for version in [4, 6] {
+                let start = 14 + depth * 4;
+                let header_len = if version == 4 { 20 } else { 40 };
+                let end = start + header_len + 144 + 16;
+                lease.as_mut().fill(0x5a);
+                let mut owner = Buffer::new(lease);
+                owner.retain(0..end).unwrap();
+                let kind = if version == 4 {
+                    ethernet::EtherType::IPV4
+                } else {
+                    ethernet::EtherType::IPV6
+                };
+                let payload = ethernet::encode_header(
+                    owner.as_mut(),
+                    MacAddress::new([2; 6]),
+                    MacAddress::new([4; 6]),
+                    &tags[..depth],
+                    kind,
+                )
+                .unwrap();
+                if version == 4 {
+                    let mut ip = ipv4::Ipv4PacketMut::encode(payload, 144, v4, v4, 1, 64).unwrap();
+                    let message = ip.payload_mut();
+                    assert!(ipv4::icmp::encode_time_exceeded(message, 0));
+                    assert!(encode_object(&mut message[136..], 1, 1));
+                    assert!(ipv4::icmp::encode_extended_quote(message, 128));
+                } else {
+                    let mut ip = ipv6::Ipv6PacketMut::encode(payload, 144, v6, v6, 58, 64).unwrap();
+                    let message = ip.payload_mut();
+                    assert!(ipv6::icmp::encode_time_exceeded(message, 0, v6, v6));
+                    assert!(encode_object(&mut message[136..], 1, 1));
+                    assert!(ipv6::icmp::encode_extended_quote(message, 128, v6, v6));
+                }
+                let frame = match ethernet::EthernetFrame::from_owner(owner) {
+                    Ok(frame) => frame,
+                    Err(_) => panic!("encoded frame must be valid"),
+                };
+                let view = frame.view().unwrap();
+                let inner = view.encapsulated().unwrap();
+                assert_eq!(inner.payload().as_ptr(), base.wrapping_add(start));
+                let (quote, extension) = if version == 4 {
+                    let ip = ipv4::Ipv4PacketRef::parse(inner.payload()).unwrap();
+                    assert!(ip.verify_header_checksum());
+                    let message = ip.icmp().unwrap();
+                    assert!(message.verify_checksum());
+                    message.extended_quote().unwrap()
+                } else {
+                    let ip = ipv6::Ipv6PacketRef::parse(inner.payload()).unwrap();
+                    let message = ip.icmp().unwrap().unwrap();
+                    assert!(message.verify_checksum(v6, v6));
+                    message.extended_quote().unwrap()
+                };
+                assert_eq!(quote, &[0x5a; 128]);
+                assert_eq!(quote.as_ptr(), base.wrapping_add(start + header_len + 8));
+                let object = extension.object_views().next().unwrap();
+                assert_eq!(
+                    object.bytes().as_ptr(),
+                    base.wrapping_add(start + header_len + 140)
+                );
+                assert_eq!(object.payload(), &[0x5a; 4]);
+                let (returned, range) = frame.into_owner().into_parts();
+                assert_eq!(range, 0..end);
+                assert_eq!(returned.as_ref().as_ptr(), base);
+                assert_eq!(&returned.as_ref()[end - 16..end], &[0x5a; 16]);
+                drop(returned);
+                lease = pool.try_acquire().unwrap();
+                assert_eq!(lease.as_ref().as_ptr(), base);
+            }
+        }
+    }
+    drop(lease);
+    assert_eq!(COUNT.with(|count| count.replace(None).unwrap()), 0);
+}
