@@ -115,6 +115,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn object_length_boundaries() {
+        let mut bytes = vec![0x5a; 65_540];
+        let before = bytes.clone();
+        assert!(!encode_object(&mut bytes[4..], 1, 1));
+        assert_eq!(bytes, before);
+        let bytes = &mut bytes[..65_536];
+        assert!(encode_object(&mut bytes[4..], 255, 255));
+        assert_eq!(&bytes[4..8], &[0xff, 0xfc, 255, 255]);
+        assert!(encode_extension(bytes));
+        let extension = ExtensionRef::parse(bytes).unwrap();
+        let object = extension.object_views().next().unwrap();
+        assert_eq!(object.bytes().len(), 65_532);
+        assert_eq!(object.payload().len(), 65_528);
+        assert_eq!(object.payload().as_ptr(), bytes[8..].as_ptr());
+        assert_eq!(extension.object_views().count(), 1);
+        assert!(ExtensionRef::parse(&bytes[..65_535]).is_none());
+    }
+
+    #[test]
+    fn computed_zero_checksum_is_not_encoded_as_omitted() {
+        let mut bytes = [0, 0, 0, 0, 0, 8, 1, 1, 0xde, 0xf6, 0, 0];
+        assert!(encode_extension(&mut bytes));
+        assert_eq!(&bytes[2..4], &[0xff, 0xff]);
+        assert_eq!(crate::checksum::checksum(&bytes, 0), 0);
+        assert!(ExtensionRef::parse(&bytes).is_some());
+    }
+
+    #[test]
     fn encode_preserves_payload_and_rejects_invalid_lengths() {
         let mut bytes = [0x5a; 16];
         assert!(encode_object(&mut bytes[4..8], 1, 2));
