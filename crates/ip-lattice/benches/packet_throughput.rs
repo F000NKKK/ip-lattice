@@ -88,7 +88,10 @@ fn ndp_scan_comparison(bytes: &[u8]) {
 
     let expected = iterator_scan(bytes);
     assert_eq!(expected, direct_scan(bytes));
-    println!("ndp scan A/B source link-layer present: {}", expected.unwrap());
+    println!(
+        "ndp scan A/B source link-layer present: {}",
+        expected.unwrap()
+    );
     let iterator = || {
         black_box(iterator_scan(black_box(bytes))).unwrap();
     };
