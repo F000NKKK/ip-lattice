@@ -170,8 +170,8 @@ fn parallel_lifecycle<const OWNED: bool, const FULL: bool>() {
             let ready = Barrier::new(workers + 1);
             let mut samples = [0.0; 7];
             for sample in &mut samples {
+                let start = OnceLock::new();
                 *sample = thread::scope(|scope| {
-                    let start = OnceLock::new();
                     let mut handles = Vec::with_capacity(workers);
                     for worker in 0..workers {
                         let pool = &pools[if shared { 0 } else { worker }];
