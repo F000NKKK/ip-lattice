@@ -153,6 +153,40 @@ fuzz_target!(|input: &[u8]| {
         );
     }
 
+    // Full IPv6 envelope with arbitrary NDP options and valid checksum.
+    {
+        use ip_lattice::ipv6::{Ipv6PacketMut, Ipv6PacketRef};
+        let destination = ip_lattice::model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 0, 0, 2]);
+        let tail = &input[..input.len().min(4096)];
+        let mut bytes = vec![0; 48 + tail.len()];
+        let mut packet = Ipv6PacketMut::encode(
+            &mut bytes, 8 + tail.len(), address, destination, 58, 255,
+        ).unwrap();
+        let payload = packet.payload_mut();
+        payload[8..].copy_from_slice(tail);
+        assert!(ndp::encode_message(payload, ndp::MessageFields::RouterSolicitation, address, destination));
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        let expected = ndp::Options::new(tail)
+            .try_for_each(|option| option.map(|_| ()))
+            .map_err(ndp::ValidationError::Options);
+        match (ndp::validate_packet(&packet, address, destination), expected) {
+            (Ok(Some(message)), Ok(())) => {
+                assert_eq!(message.bytes().as_ptr(), bytes[40..].as_ptr());
+                assert_eq!(&message.bytes()[8..], tail);
+            }
+            (Err(ndp::PacketValidationError::Validation(actual)), Err(expected)) => {
+                assert_eq!(actual, expected);
+            }
+            _ => panic!("unexpected NDP packet validation result"),
+        }
+        bytes[7] = seed[0] % 255;
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        assert!(matches!(
+            ndp::validate_packet(&packet, address, destination),
+            Err(ndp::PacketValidationError::Validation(ndp::ValidationError::HopLimit))
+        ));
+    }
+
     // Exercise valid checksums and in-place Echo Request -> Reply conversion,
     // including odd lengths and arbitrary payload contents.
     if input.len() >= 8 {
