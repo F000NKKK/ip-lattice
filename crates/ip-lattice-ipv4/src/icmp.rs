@@ -153,6 +153,32 @@ pub fn encode_redirect(bytes: &mut [u8], code: u8, gateway: ip_lattice_model::Ip
     code <= 3 && encode_header(bytes, 5, code, gateway.octets())
 }
 
+/// Finalizes an RFC 4884 error message with pre-encoded extension objects.
+///
+/// The existing ICMP type, code, pointer or MTU and quoted bytes are preserved.
+/// The quote length includes padding and must be a multiple of four.
+/// Invalid inputs leave the entire message unchanged.
+pub fn encode_extended_quote(bytes: &mut [u8], quote_len: usize) -> bool {
+    if quote_len < 128 || !quote_len.is_multiple_of(4) {
+        return false;
+    }
+    let Ok(units) = u8::try_from(quote_len / 4) else {
+        return false;
+    };
+    if !matches!(bytes.first(), Some(3 | 11 | 12)) {
+        return false;
+    }
+    let Some(extension) = bytes.get_mut(8 + quote_len..) else {
+        return false;
+    };
+    if !ip_lattice_model::icmp_extension::encode_extension(extension) {
+        return false;
+    }
+    bytes[5] = units;
+    update_checksum(bytes);
+    true
+}
+
 fn encode_header(bytes: &mut [u8], message_type: u8, code: u8, word: [u8; 4]) -> bool {
     let Some(header) = bytes.first_chunk_mut::<8>() else {
         return false;
@@ -228,6 +254,33 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encode_extended_quote_roundtrip() {
+        let mut bytes = [0x5a; 144];
+        assert!(encode_packet_too_big(&mut bytes, 1500));
+        assert!(ip_lattice_model::icmp_extension::encode_object(
+            &mut bytes[136..],
+            1,
+            1
+        ));
+        assert!(encode_extended_quote(&mut bytes, 128));
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert!(message.verify_checksum());
+        assert_eq!(message.next_hop_mtu(), Some(1500));
+        let (quote, extension) = message.extended_quote().unwrap();
+        assert_eq!(quote, &[0x5a; 128]);
+        assert_eq!(extension.object_views().count(), 1);
+        let before = bytes;
+        for len in [0, 124, 129, 132, 1024, usize::MAX] {
+            assert!(!encode_extended_quote(&mut bytes, len));
+            assert_eq!(bytes, before);
+        }
+        bytes[137] = 3;
+        let before = bytes;
+        assert!(!encode_extended_quote(&mut bytes, 128));
+        assert_eq!(bytes, before);
+    }
 
     #[test]
     fn extended_quote_preserves_original_storage() {
