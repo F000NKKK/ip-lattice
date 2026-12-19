@@ -76,7 +76,11 @@ fn ndp_throughput() {
             destination,
         ));
         let packet = ipv6::Ipv6PacketRef::parse(&bytes).unwrap();
-        assert!(ndp::validate_packet(&packet, source, destination).unwrap().is_some());
+        assert!(
+            ndp::validate_packet(&packet, source, destination)
+                .unwrap()
+                .is_some()
+        );
         measure("ndp encode", size, || {
             assert!(ndp::encode_message(
                 black_box(&mut bytes[40..]),
@@ -97,7 +101,11 @@ fn ndp_throughput() {
         });
         measure("ipv6 ndp validate", size, || {
             let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
-            black_box(ndp::validate_packet(&packet, source, destination).unwrap().unwrap());
+            black_box(
+                ndp::validate_packet(&packet, source, destination)
+                    .unwrap()
+                    .unwrap(),
+            );
         });
     }
 }
