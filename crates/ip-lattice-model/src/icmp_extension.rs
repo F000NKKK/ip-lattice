@@ -115,6 +115,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixed_object_lengths_and_truncated_boundaries() {
+        let mut bytes = [0x5a; 44];
+        let lengths = [4, 8, 12, 16];
+        let mut offset = 4;
+        for (index, len) in lengths.into_iter().enumerate() {
+            assert!(encode_object(
+                &mut bytes[offset..offset + len],
+                index as u8,
+                255
+            ));
+            offset += len;
+        }
+        assert!(encode_extension(&mut bytes));
+        let extension = ExtensionRef::parse(&bytes).unwrap();
+        let mut offset = 4;
+        for (index, object) in extension.object_views().enumerate() {
+            assert_eq!(object.class_num(), index as u8);
+            assert_eq!(object.c_type(), 255);
+            assert_eq!(object.bytes().len(), lengths[index]);
+            assert_eq!(object.bytes().as_ptr(), bytes[offset..].as_ptr());
+            assert!(object.payload().iter().all(|&byte| byte == 0x5a));
+            offset += lengths[index];
+        }
+        assert_eq!(offset, bytes.len());
+
+        // Omit the checksum to isolate structural validation.
+        bytes[2..4].fill(0);
+        for end in 0..=bytes.len() {
+            assert_eq!(
+                ExtensionRef::parse(&bytes[..end]).is_some(),
+                matches!(end, 8 | 16 | 28 | 44)
+            );
+        }
+    }
+
+    #[test]
     fn object_length_boundaries() {
         let mut bytes = vec![0x5a; 65_540];
         let before = bytes.clone();
