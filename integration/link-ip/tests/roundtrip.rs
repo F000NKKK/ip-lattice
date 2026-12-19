@@ -235,3 +235,71 @@ fn checksum_borrows_materia_chain_without_allocations() {
     let allocations = COUNT.with(|count| count.replace(None).unwrap());
     assert_eq!(allocations, 0);
 }
+
+#[test]
+fn ndp_pooled_roundtrip() {
+    use ipv6::icmp::ndp::{self, MessageFields, MessageKind};
+    use mem_materia::{Buffer, native::SlabPool};
+
+    let pool = SlabPool::new(Layout::from_size_align(128, 64).unwrap(), 1).unwrap();
+    let source = model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+    let destination = model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 0, 0, 2]);
+    let tags = [
+        ethernet::VlanTag::new(ethernet::EtherType::SERVICE_VLAN, 100).unwrap(),
+        ethernet::VlanTag::new(ethernet::EtherType::VLAN, 200).unwrap(),
+    ];
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    COUNT.with(|count| count.set(Some(0)));
+    for _ in 0..64 {
+        for depth in 0..=2 {
+            let start = 14 + depth * 4;
+            let end = start + 56 + 16;
+            lease.as_mut().fill(0x5a);
+            let mut owner = Buffer::new(lease);
+            owner.retain(0..end).unwrap();
+            let payload = ethernet::encode_header(
+                owner.as_mut(),
+                MacAddress::new([0x33, 0x33, 0, 0, 0, 2]),
+                MacAddress::new([2; 6]),
+                &tags[..depth],
+                ethernet::EtherType::IPV6,
+            )
+            .unwrap();
+            let mut ip = ipv6::Ipv6PacketMut::encode(payload, 16, source, destination, 58, 255)
+                .unwrap();
+            let message = ip.payload_mut();
+            message[10..16].fill(2);
+            assert!(ndp::encode_link_layer_address(&mut message[8..], false));
+            assert!(ndp::encode_message(
+                message,
+                MessageFields::RouterSolicitation,
+                source,
+                destination,
+            ));
+            let frame = match ethernet::EthernetFrame::from_owner(owner) {
+                Ok(frame) => frame,
+                Err(_) => panic!("encoded frame must be valid"),
+            };
+            let view = frame.view().unwrap();
+            let inner = view.encapsulated().unwrap();
+            assert_eq!(inner.payload().as_ptr(), base.wrapping_add(start));
+            let ip = ipv6::Ipv6PacketRef::parse(inner.payload()).unwrap();
+            let message = ndp::validate_packet(&ip, source, destination).unwrap().unwrap();
+            assert_eq!(message.kind(), MessageKind::RouterSolicitation);
+            assert_eq!(message.bytes().as_ptr(), base.wrapping_add(start + 40));
+            let option = message.options().next().unwrap().unwrap();
+            assert_eq!(option.link_layer_address(), Some(&[2; 6][..]));
+            assert_eq!(option.bytes().as_ptr(), base.wrapping_add(start + 48));
+            let (returned, range) = frame.into_owner().into_parts();
+            assert_eq!(range, 0..end);
+            assert_eq!(returned.as_ref().as_ptr(), base);
+            assert_eq!(&returned.as_ref()[start + 56..end], &[0x5a; 16]);
+            drop(returned);
+            lease = pool.try_acquire().unwrap();
+            assert_eq!(lease.as_ref().as_ptr(), base);
+        }
+    }
+    drop(lease);
+    assert_eq!(COUNT.with(|count| count.replace(None).unwrap()), 0);
+}
