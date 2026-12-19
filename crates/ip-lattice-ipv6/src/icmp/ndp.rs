@@ -1344,6 +1344,48 @@ mod tests {
     }
 
     #[test]
+    fn envelope_scan_matches_iterator_at_every_truncation() {
+        let address = ip_lattice_model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+        let mut bytes = [0; 8 + 2040 + 8];
+        bytes[8] = 99;
+        bytes[9] = 255;
+        bytes[2048] = 1;
+        bytes[2049] = 1;
+        for len in 8..=bytes.len() {
+            let wire = &mut bytes[..len];
+            assert!(encode_message(
+                wire,
+                MessageFields::RouterSolicitation,
+                address,
+                address,
+            ));
+            let message = MessageRef::parse(wire).unwrap();
+            let expected = message.options().try_fold(false, |found, option| {
+                option.map(|option| found | (option.option_type() == 1))
+            });
+            assert_eq!(
+                message.check_envelope(address, address, 255, false),
+                expected.map_err(ValidationError::Options)
+            );
+        }
+        // Finding a source address must not hide a later malformed option.
+        let mut bytes = [0; 24];
+        bytes[8..10].copy_from_slice(&[1, 1]);
+        bytes[16..18].copy_from_slice(&[99, 0]);
+        assert!(encode_message(
+            &mut bytes,
+            MessageFields::RouterSolicitation,
+            address,
+            address,
+        ));
+        let message = MessageRef::parse(&bytes).unwrap();
+        assert_eq!(
+            message.check_envelope(address, address, 255, false),
+            Err(ValidationError::Options(OptionError::ZeroLength))
+        );
+    }
+
+    #[test]
     fn options_borrow_and_stop_on_error() {
         let bytes = [1, 1, 2, 3, 4, 5, 6, 7, 99, 1, 0, 0, 0, 0, 0, 0, 5, 0];
         let mut options = Options::new(&bytes);
