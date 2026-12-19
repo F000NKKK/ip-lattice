@@ -53,7 +53,57 @@ fn ipv6_upper_layer_throughput() {
     }
 }
 
+fn ndp_throughput() {
+    use ipv6::icmp::ndp::{self, MessageFields, MessageRef};
+
+    let source = model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+    let destination = model::Ipv6Address::new([0xff02, 0, 0, 0, 0, 0, 0, 2]);
+    for options in [0, 1, 8, 64] {
+        let size = 48 + options * 8;
+        let mut bytes = vec![0; size];
+        let mut packet =
+            ipv6::Ipv6PacketMut::encode(&mut bytes, size - 40, source, destination, 58, 255)
+                .unwrap();
+        for option in packet.payload_mut()[8..].chunks_exact_mut(8) {
+            // Unknown options are ignored by receivers but still traversed.
+            option[0] = 250;
+            option[1] = 1;
+        }
+        assert!(ndp::encode_message(
+            packet.payload_mut(),
+            MessageFields::RouterSolicitation,
+            source,
+            destination,
+        ));
+        let packet = ipv6::Ipv6PacketRef::parse(&bytes).unwrap();
+        assert!(ndp::validate_packet(&packet, source, destination).unwrap().is_some());
+        measure("ndp encode", size, || {
+            assert!(ndp::encode_message(
+                black_box(&mut bytes[40..]),
+                MessageFields::RouterSolicitation,
+                source,
+                destination,
+            ));
+            black_box(&bytes);
+        });
+        measure("ndp structural parse", size, || {
+            black_box(MessageRef::parse(black_box(&bytes[40..])).unwrap());
+        });
+        measure("ndp option traversal", size, || {
+            let message = MessageRef::parse(black_box(&bytes[40..])).unwrap();
+            for option in message.options() {
+                black_box(option.unwrap());
+            }
+        });
+        measure("ipv6 ndp validate", size, || {
+            let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
+            black_box(ndp::validate_packet(&packet, source, destination).unwrap().unwrap());
+        });
+    }
+}
+
 fn main() {
+    ndp_throughput();
     ipv6_upper_layer_throughput();
     for size in [20, 40, 64, 1514, 9014] {
         let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
