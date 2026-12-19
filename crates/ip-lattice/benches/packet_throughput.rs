@@ -191,6 +191,71 @@ fn ndp_throughput() {
     }
 }
 
+fn icmp_structure_comparison(bytes: &[u8]) {
+    fn slice_scan(mut tail: &[u8]) -> Option<()> {
+        while !tail.is_empty() {
+            let header = tail.first_chunk::<4>()?;
+            let len = usize::from(u16::from_be_bytes([header[0], header[1]]));
+            if len < 4 || !len.is_multiple_of(4) {
+                return None;
+            }
+            tail = tail.get(len..)?;
+        }
+        Some(())
+    }
+
+    fn offset_scan(bytes: &[u8]) -> Option<()> {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let header = bytes.get(offset..)?.first_chunk::<4>()?;
+            let len = usize::from(u16::from_be_bytes([header[0], header[1]]));
+            if len < 4 || !len.is_multiple_of(4) || len > bytes.len() - offset {
+                return None;
+            }
+            offset += len;
+        }
+        Some(())
+    }
+
+    for end in 0..=bytes.len() {
+        assert_eq!(slice_scan(&bytes[..end]), offset_scan(&bytes[..end]));
+    }
+    let mut slice_samples = [0.0; 8];
+    let mut offset_samples = [0.0; 8];
+    fn sample(mut operation: impl FnMut()) -> f64 {
+        let start = Instant::now();
+        for _ in 0..200_000 {
+            operation();
+        }
+        start.elapsed().as_secs_f64() * 1e9 / 200_000.0
+    }
+    let slice = || black_box(slice_scan(black_box(bytes))).unwrap();
+    let offset = || black_box(offset_scan(black_box(bytes))).unwrap();
+    for _ in 0..10_000 {
+        slice();
+        offset();
+    }
+    for index in 0..8 {
+        if index % 2 == 0 {
+            slice_samples[index] = sample(slice);
+            offset_samples[index] = sample(offset);
+        } else {
+            offset_samples[index] = sample(offset);
+            slice_samples[index] = sample(slice);
+        }
+    }
+    for (label, mut samples) in [("slice", slice_samples), ("offset", offset_samples)] {
+        samples.sort_by(f64::total_cmp);
+        println!(
+            "icmp structure A/B {label:6} {:5} bytes median {:10.2} ns/op min {:10.2} max {:10.2}",
+            bytes.len(),
+            (samples[3] + samples[4]) / 2.0,
+            samples[0],
+            samples[7]
+        );
+    }
+}
+
 fn icmp_extension_throughput() {
     use model::icmp_extension::{ExtensionRef, encode_extension, encode_object};
 
@@ -204,6 +269,7 @@ fn icmp_extension_throughput() {
             assert!(encode_object(object, 1, 1));
         }
         assert!(encode_extension(&mut bytes[136..]));
+        icmp_structure_comparison(&bytes[140..]);
         assert_eq!(
             ExtensionRef::parse(&bytes[136..])
                 .unwrap()
