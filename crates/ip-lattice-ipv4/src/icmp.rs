@@ -45,6 +45,28 @@ impl<'a> MessageRef<'a> {
         self.bytes.get(8..)
     }
 
+    /// Separates an explicitly length-delimited RFC 4884 quote and extension.
+    ///
+    /// The quote includes any alignment padding. Returns None for legacy
+    /// zero-length fields, unsupported types, or malformed extensions.
+    /// The outer ICMP checksum must be verified separately.
+    pub fn extended_quote(
+        &self,
+    ) -> Option<(&'a [u8], ip_lattice_model::icmp_extension::ExtensionRef<'a>)> {
+        if !matches!(self.message_type(), 3 | 11 | 12) {
+            return None;
+        }
+        let length = usize::from(*self.bytes.get(5)?) * 4;
+        if length < 128 {
+            return None;
+        }
+        let (quote, extension) = self.bytes.get(8..)?.split_at_checked(length)?;
+        Some((
+            quote,
+            ip_lattice_model::icmp_extension::ExtensionRef::parse(extension)?,
+        ))
+    }
+
     /// Returns the gateway address in a structurally valid Redirect message.
     pub fn redirect_gateway(&self) -> Option<ip_lattice_model::Ipv4Address> {
         if self.message_type() != 5 || self.code() > 3 {
@@ -206,6 +228,34 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_quote_preserves_original_storage() {
+        let mut bytes = [0; 144];
+        bytes[0] = 3;
+        bytes[5] = 32;
+        bytes[136..].copy_from_slice(&[0x20, 0, 0, 0, 0, 4, 1, 1]);
+        for kind in [3, 11, 12] {
+            bytes[0] = kind;
+            let message = MessageRef::parse(&bytes).unwrap();
+            let (quote, extension) = message.extended_quote().unwrap();
+            assert_eq!(quote.len(), 128);
+            assert_eq!(quote.as_ptr(), bytes[8..].as_ptr());
+            assert_eq!(extension.bytes().as_ptr(), bytes[136..].as_ptr());
+            for len in 4..144 {
+                assert!(
+                    MessageRef::parse(&bytes[..len])
+                        .unwrap()
+                        .extended_quote()
+                        .is_none()
+                );
+            }
+        }
+        for length in [0, 31, 33, 255] {
+            bytes[5] = length;
+            assert!(MessageRef::parse(&bytes).unwrap().extended_quote().is_none());
+        }
+    }
 
     #[test]
     fn redirect_roundtrip() {
