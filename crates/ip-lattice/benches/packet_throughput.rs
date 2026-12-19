@@ -53,6 +53,73 @@ fn ipv6_upper_layer_throughput() {
     }
 }
 
+fn ndp_scan_comparison(bytes: &[u8]) {
+    use ipv6::icmp::ndp::{OptionError, Options};
+
+    fn iterator_scan(bytes: &[u8]) -> Result<bool, OptionError> {
+        Options::new(bytes).try_fold(false, |found, option| {
+            option.map(|option| found | (option.option_type() == 1))
+        })
+    }
+
+    fn direct_scan(mut bytes: &[u8]) -> Result<bool, OptionError> {
+        let mut found = false;
+        while !bytes.is_empty() {
+            let units = *bytes.get(1).ok_or(OptionError::Truncated)?;
+            if units == 0 {
+                return Err(OptionError::ZeroLength);
+            }
+            let (option, tail) = bytes
+                .split_at_checked(usize::from(units) * 8)
+                .ok_or(OptionError::Truncated)?;
+            found |= option[0] == 1;
+            bytes = tail;
+        }
+        Ok(found)
+    }
+
+    fn sample(mut operation: impl FnMut()) -> f64 {
+        let start = Instant::now();
+        for _ in 0..200_000 {
+            operation();
+        }
+        start.elapsed().as_secs_f64() * 1e9 / 200_000.0
+    }
+
+    assert_eq!(iterator_scan(bytes), direct_scan(bytes));
+    let iterator = || {
+        black_box(iterator_scan(black_box(bytes))).unwrap();
+    };
+    let direct = || {
+        black_box(direct_scan(black_box(bytes))).unwrap();
+    };
+    for _ in 0..10_000 {
+        iterator();
+        direct();
+    }
+    let mut a = [0.0; 8];
+    let mut b = [0.0; 8];
+    for index in 0..8 {
+        if index % 2 == 0 {
+            a[index] = sample(iterator);
+            b[index] = sample(direct);
+        } else {
+            b[index] = sample(direct);
+            a[index] = sample(iterator);
+        }
+    }
+    for (label, mut samples) in [("iterator", a), ("direct", b)] {
+        samples.sort_by(f64::total_cmp);
+        println!(
+            "ndp scan A/B {label:8} {:5} option bytes median {:10.2} ns/op min {:10.2} max {:10.2}",
+            bytes.len(),
+            (samples[3] + samples[4]) / 2.0,
+            samples[0],
+            samples[7]
+        );
+    }
+}
+
 fn ndp_throughput() {
     use ipv6::icmp::ndp::{self, MessageFields, MessageRef};
 
@@ -83,6 +150,7 @@ fn ndp_throughput() {
                 .unwrap()
                 .is_some()
         );
+        ndp_scan_comparison(&bytes[48..]);
         measure("ndp encode", size, || {
             assert!(ndp::encode_message(
                 black_box(&mut bytes[40..]),
