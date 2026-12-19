@@ -36,6 +36,8 @@ impl<'a> MessageRef<'a> {
 
     /// Borrows the quoted original packet from a supported error message.
     /// The quote may be truncated and is not validated as a complete IP packet.
+    /// This is the raw message tail: RFC 4884 extension objects, when present,
+    /// are not separated from the original datagram.
     pub fn quoted_packet(&self) -> Option<&'a [u8]> {
         if !matches!(self.message_type(), 3 | 5 | 11 | 12) {
             return None;
@@ -54,7 +56,9 @@ impl<'a> MessageRef<'a> {
         ))
     }
 
-    /// Returns the Parameter Problem pointer for supported codes.
+    /// Returns the raw Parameter Problem pointer field for supported codes.
+    /// Its interpretation depends on the code; a missing required option
+    /// (code 1) does not identify an erroneous octet.
     pub fn parameter_pointer(&self) -> Option<u8> {
         if self.message_type() != 12 || self.code() > 2 {
             return None;
