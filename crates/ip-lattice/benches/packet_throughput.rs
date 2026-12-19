@@ -191,7 +191,71 @@ fn ndp_throughput() {
     }
 }
 
+fn icmp_extension_throughput() {
+    use model::icmp_extension::{ExtensionRef, encode_extension, encode_object};
+
+    let address = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+    for count in [1, 8, 64, 256] {
+        let size = 140 + count * 8;
+        let mut bytes = vec![0x5a; size];
+        let (objects, remainder) = bytes[140..].as_chunks_mut::<8>();
+        assert!(remainder.is_empty());
+        for object in objects {
+            assert!(encode_object(object, 1, 1));
+        }
+        assert!(encode_extension(&mut bytes[136..]));
+        assert_eq!(
+            ExtensionRef::parse(&bytes[136..])
+                .unwrap()
+                .object_views()
+                .count(),
+            count
+        );
+        measure("icmp ext encode", size - 136, || {
+            assert!(encode_extension(black_box(&mut bytes[136..])));
+            black_box(&bytes);
+        });
+        measure("icmp ext parse", size - 136, || {
+            black_box(ExtensionRef::parse(black_box(&bytes[136..])).unwrap());
+        });
+        measure("icmp ext parse+objects", size - 136, || {
+            let extension = ExtensionRef::parse(black_box(&bytes[136..])).unwrap();
+            for object in extension.object_views() {
+                black_box((object.class_num(), object.c_type(), object.payload()));
+            }
+        });
+        assert!(ipv4::icmp::encode_time_exceeded(&mut bytes, 0));
+        measure("icmpv4 ext finalize", size, || {
+            assert!(ipv4::icmp::encode_extended_quote(black_box(&mut bytes), 128));
+            black_box(&bytes);
+        });
+        measure("icmpv4 ext verify+parse", size, || {
+            let message = ipv4::icmp::MessageRef::parse(black_box(&bytes)).unwrap();
+            assert!(message.verify_checksum());
+            black_box(message.extended_quote().unwrap());
+        });
+        assert!(ipv6::icmp::encode_time_exceeded(
+            &mut bytes, 0, address, address
+        ));
+        measure("icmpv6 ext finalize", size, || {
+            assert!(ipv6::icmp::encode_extended_quote(
+                black_box(&mut bytes),
+                128,
+                address,
+                address
+            ));
+            black_box(&bytes);
+        });
+        measure("icmpv6 ext verify+parse", size, || {
+            let message = ipv6::icmp::MessageRef::parse(black_box(&bytes)).unwrap();
+            assert!(message.verify_checksum(address, address));
+            black_box(message.extended_quote().unwrap());
+        });
+    }
+}
+
 fn main() {
+    icmp_extension_throughput();
     ndp_throughput();
     ipv6_upper_layer_throughput();
     for size in [20, 40, 64, 1514, 9014] {
