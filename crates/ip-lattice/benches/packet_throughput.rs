@@ -226,7 +226,10 @@ fn icmp_extension_throughput() {
         });
         assert!(ipv4::icmp::encode_time_exceeded(&mut bytes, 0));
         measure("icmpv4 ext finalize", size, || {
-            assert!(ipv4::icmp::encode_extended_quote(black_box(&mut bytes), 128));
+            assert!(ipv4::icmp::encode_extended_quote(
+                black_box(&mut bytes),
+                128
+            ));
             black_box(&bytes);
         });
         measure("icmpv4 ext verify+parse", size, || {

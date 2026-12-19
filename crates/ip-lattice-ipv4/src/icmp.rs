@@ -257,10 +257,10 @@ mod tests {
 
     #[test]
     fn encode_extended_quote_roundtrip() {
-        let mut bytes = [0x5a; 144];
+        let mut bytes = [0x5a; 148];
         assert!(encode_packet_too_big(&mut bytes, 1500));
         assert!(ip_lattice_model::icmp_extension::encode_object(
-            &mut bytes[136..],
+            &mut bytes[140..],
             1,
             1
         ));
@@ -276,7 +276,7 @@ mod tests {
             assert!(!encode_extended_quote(&mut bytes, len));
             assert_eq!(bytes, before);
         }
-        bytes[137] = 3;
+        bytes[141] = 3;
         let before = bytes;
         assert!(!encode_extended_quote(&mut bytes, 128));
         assert_eq!(bytes, before);
@@ -306,7 +306,12 @@ mod tests {
         }
         for length in [0, 31, 33, 255] {
             bytes[5] = length;
-            assert!(MessageRef::parse(&bytes).unwrap().extended_quote().is_none());
+            assert!(
+                MessageRef::parse(&bytes)
+                    .unwrap()
+                    .extended_quote()
+                    .is_none()
+            );
         }
     }
 

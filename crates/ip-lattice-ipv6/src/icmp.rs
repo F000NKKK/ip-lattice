@@ -313,10 +313,10 @@ mod tests {
     fn encode_extended_quote_roundtrip() {
         let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
         let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
-        let mut bytes = [0x5a; 144];
+        let mut bytes = [0x5a; 148];
         assert!(encode_time_exceeded(&mut bytes, 1, source, destination));
         assert!(ip_lattice_model::icmp_extension::encode_object(
-            &mut bytes[136..],
+            &mut bytes[140..],
             1,
             1
         ));
@@ -332,7 +332,7 @@ mod tests {
             assert!(!encode_extended_quote(&mut bytes, len, source, destination));
             assert_eq!(bytes, before);
         }
-        bytes[137] = 3;
+        bytes[141] = 3;
         let before = bytes;
         assert!(!encode_extended_quote(&mut bytes, 128, source, destination));
         assert_eq!(bytes, before);
@@ -361,12 +361,22 @@ mod tests {
         }
         for kind in [2, 4, 128, 129] {
             bytes[0] = kind;
-            assert!(MessageRef::parse(&bytes).unwrap().extended_quote().is_none());
+            assert!(
+                MessageRef::parse(&bytes)
+                    .unwrap()
+                    .extended_quote()
+                    .is_none()
+            );
         }
         bytes[0] = 1;
         for length in [0, 15, 17, 255] {
             bytes[4] = length;
-            assert!(MessageRef::parse(&bytes).unwrap().extended_quote().is_none());
+            assert!(
+                MessageRef::parse(&bytes)
+                    .unwrap()
+                    .extended_quote()
+                    .is_none()
+            );
         }
     }
 

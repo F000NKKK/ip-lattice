@@ -324,7 +324,7 @@ fn extended_icmp_pooled_roundtrip() {
             for version in [4, 6] {
                 let start = 14 + depth * 4;
                 let header_len = if version == 4 { 20 } else { 40 };
-                let end = start + header_len + 144 + 16;
+                let end = start + header_len + 148 + 16;
                 lease.as_mut().fill(0x5a);
                 let mut owner = Buffer::new(lease);
                 owner.retain(0..end).unwrap();
@@ -342,16 +342,16 @@ fn extended_icmp_pooled_roundtrip() {
                 )
                 .unwrap();
                 if version == 4 {
-                    let mut ip = ipv4::Ipv4PacketMut::encode(payload, 144, v4, v4, 1, 64).unwrap();
+                    let mut ip = ipv4::Ipv4PacketMut::encode(payload, 148, v4, v4, 1, 64).unwrap();
                     let message = ip.payload_mut();
                     assert!(ipv4::icmp::encode_time_exceeded(message, 0));
-                    assert!(encode_object(&mut message[136..], 1, 1));
+                    assert!(encode_object(&mut message[140..], 1, 1));
                     assert!(ipv4::icmp::encode_extended_quote(message, 128));
                 } else {
-                    let mut ip = ipv6::Ipv6PacketMut::encode(payload, 144, v6, v6, 58, 64).unwrap();
+                    let mut ip = ipv6::Ipv6PacketMut::encode(payload, 148, v6, v6, 58, 64).unwrap();
                     let message = ip.payload_mut();
                     assert!(ipv6::icmp::encode_time_exceeded(message, 0, v6, v6));
-                    assert!(encode_object(&mut message[136..], 1, 1));
+                    assert!(encode_object(&mut message[140..], 1, 1));
                     assert!(ipv6::icmp::encode_extended_quote(message, 128, v6, v6));
                 }
                 let frame = match ethernet::EthernetFrame::from_owner(owner) {
