@@ -4,6 +4,7 @@
 
 mod address;
 pub mod checksum;
+pub mod icmp_extension;
 mod ipv4;
 mod ipv6;
 mod prefix;
