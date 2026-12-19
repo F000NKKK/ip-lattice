@@ -1,5 +1,33 @@
 //! Borrowed ICMP extension structures (RFC 4884).
 
+/// A borrowed, structurally validated extension object.
+#[derive(Debug, Clone, Copy)]
+pub struct ObjectRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> ObjectRef<'a> {
+    /// Object class number.
+    pub fn class_num(&self) -> u8 {
+        self.bytes[2]
+    }
+
+    /// Class-specific type number.
+    pub fn c_type(&self) -> u8 {
+        self.bytes[3]
+    }
+
+    /// Complete object, including its header.
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// Class-specific payload, excluding the four-byte header.
+    pub fn payload(&self) -> &'a [u8] {
+        &self.bytes[4..]
+    }
+}
+
 /// A structurally validated version-two extension structure.
 #[derive(Debug, Clone, Copy)]
 pub struct ExtensionRef<'a> {
@@ -33,6 +61,11 @@ impl<'a> ExtensionRef<'a> {
         self.bytes
     }
 
+    /// Iterates over typed object views without interpreting class-specific data.
+    pub fn object_views(&self) -> impl Iterator<Item = ObjectRef<'a>> {
+        self.objects().map(|bytes| ObjectRef { bytes })
+    }
+
     /// Iterates over validated objects, including their four-byte headers.
     pub fn objects(&self) -> impl Iterator<Item = &'a [u8]> {
         let mut tail = &self.bytes[4..];
@@ -54,10 +87,22 @@ mod tests {
     fn extension_objects_borrow_original_storage() {
         let mut bytes = [0x20, 0, 0, 0, 0, 4, 1, 1, 0, 8, 2, 1, 1, 2, 3, 4];
         let extension = ExtensionRef::parse(&bytes).unwrap();
+        let mut views = extension.object_views();
+        let first = views.next().unwrap();
+        assert_eq!((first.class_num(), first.c_type()), (1, 1));
+        assert!(first.payload().is_empty());
+        let second = views.next().unwrap();
+        assert_eq!((second.class_num(), second.c_type()), (2, 1));
+        assert_eq!(second.bytes().as_ptr(), bytes[8..].as_ptr());
+        assert_eq!(second.payload().as_ptr(), bytes[12..].as_ptr());
+        assert_eq!(second.payload(), &[1, 2, 3, 4]);
+        assert!(views.next().is_none());
+        drop(views);
         let mut objects = extension.objects();
         assert_eq!(objects.next().unwrap().as_ptr(), bytes[4..].as_ptr());
         assert_eq!(objects.next().unwrap(), &bytes[8..]);
         assert!(objects.next().is_none());
+        drop(objects);
         let checksum = crate::checksum::checksum(&bytes, 0);
         bytes[2..4].copy_from_slice(&checksum.to_be_bytes());
         assert!(ExtensionRef::parse(&bytes).is_some());
