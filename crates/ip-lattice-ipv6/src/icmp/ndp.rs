@@ -431,21 +431,25 @@ impl<'a> Iterator for Options<'a> {
             return None;
         }
         let bytes = core::mem::take(&mut self.remaining);
-        let Some(&units) = bytes.get(1) else {
-            return Some(Err(OptionError::Truncated));
-        };
-        if units == 0 {
-            return Some(Err(OptionError::ZeroLength));
-        }
-        let Some((option, remaining)) = bytes.split_at_checked(usize::from(units) * 8) else {
-            return Some(Err(OptionError::Truncated));
-        };
-        self.remaining = remaining;
-        Some(Ok(OptionRef { bytes: option }))
+        Some(split_option(bytes).map(|(option, remaining)| {
+            self.remaining = remaining;
+            OptionRef { bytes: option }
+        }))
     }
 }
 
 impl core::iter::FusedIterator for Options<'_> {}
+
+#[inline]
+fn split_option(bytes: &[u8]) -> Result<(&[u8], &[u8]), OptionError> {
+    let units = *bytes.get(1).ok_or(OptionError::Truncated)?;
+    if units == 0 {
+        return Err(OptionError::ZeroLength);
+    }
+    bytes
+        .split_at_checked(usize::from(units) * 8)
+        .ok_or(OptionError::Truncated)
+}
 
 /// Neighbor Discovery message kinds and fixed header sizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -723,8 +727,11 @@ impl<'a> MessageRef<'a> {
 
     fn source_link_layer_present(&self) -> Result<bool, ValidationError> {
         let mut source_link_layer = false;
-        for option in self.options() {
-            source_link_layer |= option.map_err(ValidationError::Options)?.option_type() == 1;
+        let mut remaining = self.options().remaining;
+        while !remaining.is_empty() {
+            let (option, tail) = split_option(remaining).map_err(ValidationError::Options)?;
+            source_link_layer |= option[0] == 1;
+            remaining = tail;
         }
         Ok(source_link_layer)
     }
