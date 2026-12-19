@@ -431,10 +431,13 @@ impl<'a> Iterator for Options<'a> {
             return None;
         }
         let bytes = core::mem::take(&mut self.remaining);
-        Some(split_option(bytes).map(|(option, remaining)| {
-            self.remaining = remaining;
-            OptionRef { bytes: option }
-        }))
+        match split_option(bytes) {
+            Ok((option, remaining)) => {
+                self.remaining = remaining;
+                Some(Ok(OptionRef { bytes: option }))
+            }
+            Err(error) => Some(Err(error)),
+        }
     }
 }
 
