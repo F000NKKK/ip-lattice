@@ -374,3 +374,43 @@ fn qinq_ipv6_fragments_reassemble_in_materia_slot() {
     drop(lease);
     assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
 }
+
+#[test]
+fn discarded_reassembly_releases_materia_slot_without_allocations() {
+    use ip_lattice::reassembly::{DatagramKey, FragmentRange, ReassemblyTable, TimedAssembly};
+
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    let key = DatagramKey::V4 {
+        source: model::Ipv4Address::new(192, 0, 2, 1),
+        destination: model::Ipv4Address::new(192, 0, 2, 2),
+        protocol: 17,
+        identification: 1,
+    };
+    let range = FragmentRange::new(0, 8, true, 64).unwrap();
+    COUNT.with(|count| count.set(Some(0)));
+    {
+        let mut table = ReassemblyTable::<1, 2>::new();
+        assert!(
+            table
+                .register(TimedAssembly::new(key, 100, lease.as_mut()))
+                .is_ok()
+        );
+        let entry = table.get_mut(key).unwrap();
+        entry.insert(key, 1, range, &[42; 8]).unwrap();
+        assert!(entry.insert(key, 2, range, &[77; 8]).is_err());
+        assert!(table.remove(key).is_none());
+        let buffer = table.take_discarded().unwrap().into_buffer();
+        assert_eq!(buffer.as_ptr(), base);
+        assert_eq!(&buffer[..8], &[42; 8]);
+        assert!(
+            table
+                .register(TimedAssembly::new(key, 200, buffer))
+                .is_err()
+        );
+    }
+    drop(lease);
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+}
