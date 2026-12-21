@@ -33,7 +33,8 @@ impl<'a> BitmapAssembly<'a> {
             return Err(InsertError::Buffer);
         }
         if self.final_len.is_some_and(|end| {
-            range.end > end || (fragment.more_fragments() && range.end >= end)
+            range.end > end
+                || (fragment.more_fragments() && range.end >= end)
                 || (!fragment.more_fragments() && range.end != end)
         }) || (!fragment.more_fragments() && self.max_end >= range.end && self.received != 0)
         {
@@ -73,4 +74,3 @@ fn bitmap_word_mask(start: usize, end: usize, word: usize) -> u64 {
     let high = (end - base).min(64);
     (u64::MAX << low) & (u64::MAX >> (64 - high))
 }
-
