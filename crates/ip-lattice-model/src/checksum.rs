@@ -155,6 +155,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn streaming_checksum_preserves_zero_and_mixed_byte_order() {
+        let mut data = [0; 2051];
+        for pattern in [0, 1, 2] {
+            for (index, byte) in data.iter_mut().enumerate() {
+                *byte = match pattern {
+                    0 => 0,
+                    1 => (index * 37 + 11) as u8,
+                    _ => {
+                        if index % 2 == 0 { 0xff } else { 0 }
+                    }
+                };
+            }
+            for initial in [0, 0xffff, u64::MAX - 1, u64::MAX] {
+                for split in [0, 1, 127, 128, 129, 255, 256, 1023, 1024, 2051] {
+                    let mut stream = Checksum::new(initial);
+                    stream.update(&data[..split]);
+                    assert_eq!(stream.finish(), checksum(&data[..split], initial));
+                    stream.update(&[]);
+                    stream.update(&data[split..]);
+                    assert_eq!(stream.finish(), checksum(&data, initial));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn streaming_checksum_matches_large_segments() {
         let data = [0xff; 2051];
         for initial in [0, 1, u64::MAX - 1, u64::MAX] {
