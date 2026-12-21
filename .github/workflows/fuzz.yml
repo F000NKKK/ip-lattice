@@ -28,3 +28,19 @@ jobs:
           name: fuzz-reproducers
           path: fuzz/artifacts/
           if-no-files-found: ignore
+
+  reassembly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - name: Fuzz differential fragment reassembly contracts
+        run: cargo fuzz run reassembly -- -max_total_time=120 -max_len=256
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: reassembly-fuzz-reproducers
+          path: fuzz/artifacts/reassembly/
+          if-no-files-found: ignore
