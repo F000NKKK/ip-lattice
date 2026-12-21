@@ -1404,6 +1404,272 @@ mod tests {
     }
 
     #[test]
+    fn bitmap_full_tombstone_table_retains_discarded_assembly() {
+        let key = |identification| DatagramKey::V4 {
+            source: super::super::model::Ipv4Address::new(192, 0, 2, 1),
+            destination: super::super::model::Ipv4Address::new(192, 0, 2, 2),
+            protocol: 17,
+            identification,
+        };
+        let mut first = [0; 16];
+        let mut second = [0; 16];
+        let mut table = BitmapReassemblyTable::<1>::new();
+        let range = FragmentRange::new(0, 8, true, 16).unwrap();
+        assert!(
+            table
+                .register(BitmapTimedAssembly::with_assembly(key(1), 100, BitmapAssembly::new(&mut first)))
+                .is_ok()
+        );
+        let entry = table.get_mut(key(1)).unwrap();
+        entry.insert(key(1), 1, range, &[1; 8]).unwrap();
+        assert!(entry.insert(key(1), 2, range, &[2; 8]).is_err());
+        assert!(table.take_discarded().is_some());
+        assert!(
+            table
+                .register(BitmapTimedAssembly::with_assembly(key(2), 200, BitmapAssembly::new(&mut second)))
+                .is_ok()
+        );
+        let entry = table.get_mut(key(2)).unwrap();
+        entry.insert(key(2), 3, range, &[3; 8]).unwrap();
+        assert!(entry.insert(key(2), 4, range, &[4; 8]).is_err());
+        assert!(table.take_discarded().is_none());
+        assert!(table.get_mut(key(2)).unwrap().is_discarded());
+        table.purge_discarded(100);
+        assert!(table.take_discarded().is_some());
+        assert!(table.get_mut(key(2)).is_none());
+    }
+
+
+    #[test]
+    fn bitmap_discarded_table_entry_can_be_reclaimed() {
+        let key = DatagramKey::V4 {
+            source: super::super::model::Ipv4Address::new(192, 0, 2, 1),
+            destination: super::super::model::Ipv4Address::new(192, 0, 2, 2),
+            protocol: 17,
+            identification: 1,
+        };
+        let mut buffer = [0; 16];
+        let mut table = BitmapReassemblyTable::<1>::new();
+        assert!(
+            table
+                .register(BitmapTimedAssembly::with_assembly(key, 100, BitmapAssembly::new(&mut buffer)))
+                .is_ok()
+        );
+        assert!(table.take_discarded().is_none());
+        let range = FragmentRange::new(0, 8, true, 16).unwrap();
+        let entry = table.get_mut(key).unwrap();
+        entry.insert(key, 1, range, &[1; 8]).unwrap();
+        assert_eq!(
+            entry.insert(key, 2, range, &[2; 8]),
+            Err(TimedError::Insert(InsertError::Overlap))
+        );
+        assert!(entry.is_discarded());
+        assert!(table.remove(key).is_none());
+        let reclaimed = table.take_discarded().unwrap();
+        let buffer = reclaimed.into_buffer();
+        assert_eq!(buffer[..8], [1; 8]);
+        assert!(table.get_mut(key).is_none());
+        let retry = BitmapTimedAssembly::with_assembly(key, 200, BitmapAssembly::new(buffer));
+        let retry = table.register(retry).err().unwrap();
+        table.purge_discarded(99);
+        let retry = table.register(retry).err().unwrap();
+        table.purge_discarded(100);
+        assert!(table.register(retry).is_ok());
+    }
+
+
+    #[test]
+    fn bitmap_table_preserves_buffers_on_rejection_and_expiry() {
+        let source = super::super::model::Ipv4Address::new(192, 0, 2, 1);
+        let destination = super::super::model::Ipv4Address::new(192, 0, 2, 2);
+        let key = |identification| DatagramKey::V4 {
+            source,
+            destination,
+            protocol: 17,
+            identification,
+        };
+        let mut first = [0; 16];
+        let mut second = [0; 16];
+        let first_ptr = first.as_ptr();
+        let second_ptr = second.as_ptr();
+        let mut table = BitmapReassemblyTable::<1>::new();
+        assert!(
+            table
+                .register(BitmapTimedAssembly::with_assembly(key(1), 10, BitmapAssembly::new(&mut first)))
+                .is_ok()
+        );
+        let rejected = table
+            .register(BitmapTimedAssembly::with_assembly(key(1), 20, BitmapAssembly::new(&mut second)))
+            .err()
+            .unwrap();
+        let rejected = table.register(rejected).err().unwrap();
+        let second = rejected.into_buffer();
+        assert_eq!(second.as_ptr(), second_ptr);
+        let rejected = table
+            .register(BitmapTimedAssembly::with_assembly(key(2), 20, BitmapAssembly::new(second)))
+            .err()
+            .unwrap();
+        assert!(table.get_mut(key(2)).is_none());
+        assert!(table.take_expired(9).is_none());
+        let expired = table.take_expired(10).unwrap();
+        assert_eq!(expired.into_buffer().as_ptr(), first_ptr);
+        assert!(table.register(rejected).is_ok());
+        assert!(table.remove(key(1)).is_none());
+        assert_eq!(
+            table.remove(key(2)).unwrap().into_buffer().as_ptr(),
+            second_ptr
+        );
+    }
+
+
+    #[test]
+    fn bitmap_ipv4_finalization_preserves_storage_and_checksum() {
+        let mut first = [0u8; 28];
+        first[0] = 0x45;
+        first[1] = 2;
+        first[3] = 28;
+        first[5] = 7;
+        first[6] = 0x20;
+        first[8] = 64;
+        first[9] = 17;
+        first[20..].fill(42);
+        let mut last = first;
+        last[1] = 3;
+        last[6] = 0;
+        last[7] = 1;
+        last[20..].fill(77);
+        let first = super::super::IpPacketRef::parse(&first).unwrap();
+        let last = super::super::IpPacketRef::parse(&last).unwrap();
+        let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+        let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+        let mut buffer = [0; 16];
+        let ptr = buffer.as_ptr();
+        let mut output = [99; 36];
+        let mut assembly = BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(&mut buffer));
+        assembly.insert_fragment(1, b).unwrap();
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut output).unwrap();
+        assert_eq!(packet.payload.as_ptr(), ptr);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header.len(), 20);
+        assert_eq!(packet.header[1] & 3, 3);
+        assert_eq!(&packet.header[6..8], &[0, 0]);
+        let restored = super::super::ipv4::Ipv4PacketRef::parse(&output).unwrap();
+        assert!(restored.verify_header_checksum());
+        assert_eq!(&output[20..], &[99; 16]);
+    }
+
+
+    #[test]
+    fn bitmap_finalization_borrows_assembled_payload_and_restores_ecn() {
+        let mut first = [0u8; 56];
+        first[0] = 0x60;
+        first[1] = 0x20;
+        first[5] = 16;
+        first[6] = 44;
+        first[40] = 17;
+        first[43] = 1;
+        first[48..].fill(42);
+        let mut last = first;
+        last[1] = 0x30;
+        last[43] = 8;
+        last[48..].fill(77);
+        let first = super::super::IpPacketRef::parse(&first).unwrap();
+        let last = super::super::IpPacketRef::parse(&last).unwrap();
+        let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+        let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+        let mut buffer = [0; 16];
+        let ptr = buffer.as_ptr();
+        let mut header = [99; 48];
+        let mut assembly = BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(&mut buffer));
+        assembly.insert_fragment(1, b).unwrap();
+        assert!(matches!(
+            assembly.finalize(1, &first, &mut header),
+            Err(FinalizeError::Incomplete)
+        ));
+        assert_eq!(header, [99; 48]);
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut header).unwrap();
+        assert_eq!(packet.payload.as_ptr(), ptr);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header.len(), 40);
+        assert_eq!(packet.header[1] & 0x30, 0x30);
+        assert_eq!(packet.header[6], 17);
+    }
+
+
+    #[test]
+    fn bitmap_conflicting_ecn_discards_without_copying() {
+        let mut first = [0u8; 56];
+        first[0] = 0x60;
+        first[5] = 16;
+        first[6] = 44;
+        first[40] = 17;
+        first[43] = 1;
+        first[48..].fill(42);
+        let mut last = first;
+        last[1] = 0x20;
+        last[43] = 8;
+        last[48..].fill(77);
+        let first = super::super::IpPacketRef::parse(&first).unwrap();
+        let last = super::super::IpPacketRef::parse(&last).unwrap();
+        let first = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+        let last = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+        let mut buffer = [99; 16];
+        let mut assembly = BitmapTimedAssembly::with_assembly(first.key(), 100, BitmapAssembly::new(&mut buffer));
+        assembly.insert_fragment(1, first).unwrap();
+        assert_eq!(
+            assembly.insert_fragment(2, last),
+            Err(TimedError::EcnConflict)
+        );
+        assert!(assembly.is_discarded());
+        assert!(assembly.complete(2).is_none());
+        assert_eq!(assembly.resolved_ecn(), None);
+        let buffer = assembly.into_buffer();
+        assert_eq!(&buffer[..8], &[42; 8]);
+        assert_eq!(&buffer[8..], &[99; 8]);
+    }
+
+
+    #[test]
+    fn bitmap_timed_assembly_rejects_foreign_and_expired_fragments() {
+        let source = super::super::model::Ipv4Address::new(192, 0, 2, 1);
+        let destination = super::super::model::Ipv4Address::new(192, 0, 2, 2);
+        let key = DatagramKey::V4 {
+            source,
+            destination,
+            protocol: 17,
+            identification: 1,
+        };
+        let foreign = DatagramKey::V4 {
+            source,
+            destination,
+            protocol: 17,
+            identification: 2,
+        };
+        let mut buffer = [99; 16];
+        let mut assembly = BitmapTimedAssembly::with_assembly(key, 10, BitmapAssembly::new(&mut buffer));
+        let first = FragmentRange::new(0, 8, true, 16).unwrap();
+        let last = FragmentRange::new(1, 3, false, 16).unwrap();
+        assert_eq!(
+            assembly.insert(foreign, 1, first, &[3; 8]),
+            Err(TimedError::Identity)
+        );
+        assembly.insert(key, 2, first, &[1; 8]).unwrap();
+        assembly.insert(key, 9, last, &[2; 3]).unwrap();
+        assert_eq!(assembly.complete(9).unwrap().len(), 11);
+        assert!(assembly.complete(10).is_none());
+        assert_eq!(
+            assembly.insert(key, 10, last, &[3; 3]),
+            Err(TimedError::Expired)
+        );
+        assert_eq!(assembly.into_buffer()[11..], [99; 5]);
+    }
+
+
+    #[test]
     fn validates_ranges_and_overlap() {
         let first = FragmentRange::new(0, 16, true, 64).unwrap();
         let last = FragmentRange::new(2, 3, false, 64).unwrap();
