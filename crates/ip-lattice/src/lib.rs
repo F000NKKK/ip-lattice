@@ -887,6 +887,44 @@ pub mod reassembly {
         }
 
         #[test]
+        fn finalization_borrows_assembled_payload_and_restores_ecn() {
+            let mut first = [0u8; 56];
+            first[0] = 0x60;
+            first[1] = 0x20;
+            first[5] = 16;
+            first[6] = 44;
+            first[40] = 17;
+            first[43] = 1;
+            first[48..].fill(42);
+            let mut last = first;
+            last[1] = 0x30;
+            last[43] = 8;
+            last[48..].fill(77);
+            let first = super::super::IpPacketRef::parse(&first).unwrap();
+            let last = super::super::IpPacketRef::parse(&last).unwrap();
+            let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+            let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+            let mut buffer = [0; 16];
+            let ptr = buffer.as_ptr();
+            let mut header = [99; 48];
+            let mut assembly = TimedAssembly::<2>::new(a.key(), 100, &mut buffer);
+            assembly.insert_fragment(1, b).unwrap();
+            assert!(matches!(
+                assembly.finalize(1, &first, &mut header),
+                Err(FinalizeError::Incomplete)
+            ));
+            assert_eq!(header, [99; 48]);
+            assembly.insert_fragment(2, a).unwrap();
+            let packet = assembly.finalize(2, &first, &mut header).unwrap();
+            assert_eq!(packet.payload.as_ptr(), ptr);
+            assert_eq!(&packet.payload[..8], &[42; 8]);
+            assert_eq!(&packet.payload[8..], &[77; 8]);
+            assert_eq!(packet.header.len(), 40);
+            assert_eq!(packet.header[1] & 0x30, 0x30);
+            assert_eq!(packet.header[6], 17);
+        }
+
+        #[test]
         fn restored_headers_preserve_non_ecn_bits() {
             let mut v4 = [0u8; 28];
             v4[0] = 0x45;
