@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Update both Link/IP integration workspaces to published Link Lattice 0.3.0, including the canonical Link Core dependency.
+- Preserve zero-copy packet ownership and pool-slot reclamation across the updated Link/IP boundary.
+
+### Validation
+
+- Both locked integration suites pass with Link Lattice 0.3.0.
+
 ## [0.1.0]
 
 Initial release.
