@@ -196,11 +196,11 @@ pub mod reassembly {
     #[derive(Debug, Clone, Copy)]
     pub struct DatagramFragment<'a> {
         /// Wire identity of the datagram.
-        pub key: DatagramKey,
+        key: DatagramKey,
         /// Validated fragment range.
-        pub range: FragmentRange,
+        range: FragmentRange,
         /// Original fragment payload.
-        pub payload: &'a [u8],
+        payload: &'a [u8],
     }
 
     /// Failure to decode fragment metadata.
@@ -213,6 +213,21 @@ pub mod reassembly {
     }
 
     impl<'a> DatagramFragment<'a> {
+        /// Wire identity of the decoded fragment.
+        pub fn key(&self) -> DatagramKey {
+            self.key
+        }
+
+        /// Validated fragment range.
+        pub fn range(&self) -> FragmentRange {
+            self.range
+        }
+
+        /// Borrowed fragment bytes.
+        pub fn payload(&self) -> &'a [u8] {
+            self.payload
+        }
+
         /// Extracts fragment identity and bytes without copying.
         ///
         /// Unfragmented packets return None. Header checksums and routing
@@ -434,6 +449,53 @@ pub mod reassembly {
             assert_eq!(assembly.insert(last, &[3; 3]), Err(InsertError::Discarded));
             assert!(assembly.complete().is_none());
             assert_eq!(assembly.into_buffer()[..8], [1; 8]);
+        }
+
+        #[test]
+        fn decodes_fragment_ranges_without_link_padding() {
+            let mut v4 = [0u8; 32];
+            v4[0] = 0x45;
+            v4[3] = 28;
+            v4[5] = 7;
+            v4[6] = 0x20;
+            v4[9] = 17;
+            let packet = super::super::IpPacketRef::parse(&v4).unwrap();
+            let fragment = DatagramFragment::from_packet(&packet, 64).unwrap().unwrap();
+            assert_eq!(fragment.range().bytes(), 0..8);
+            assert!(fragment.range().more_fragments());
+            assert_eq!(fragment.payload().as_ptr(), v4[20..].as_ptr());
+            assert!(matches!(
+                fragment.key(),
+                DatagramKey::V4 {
+                    protocol: 17,
+                    identification: 7,
+                    ..
+                }
+            ));
+
+            let mut v6 = [0u8; 60];
+            v6[0] = 0x60;
+            v6[5] = 16;
+            v6[6] = 44;
+            v6[40] = 17;
+            v6[43] = 8;
+            v6[47] = 7;
+            let packet = super::super::IpPacketRef::parse(&v6).unwrap();
+            let fragment = DatagramFragment::from_packet(&packet, 64).unwrap().unwrap();
+            assert_eq!(fragment.range().bytes(), 8..16);
+            assert!(!fragment.range().more_fragments());
+            assert_eq!(fragment.payload().as_ptr(), v6[48..].as_ptr());
+            assert!(matches!(
+                fragment.key(),
+                DatagramKey::V6 {
+                    identification: 7,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                DatagramFragment::from_packet(&packet, 15),
+                Err(FragmentError::Range(RangeError::TooLarge))
+            ));
         }
 
         #[test]
