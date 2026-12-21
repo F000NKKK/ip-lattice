@@ -113,14 +113,16 @@ impl Checksum {
             let Some((&low, rest)) = bytes.split_first() else {
                 return;
             };
-            self.sum = sum_words(&[high, low], self.sum);
+            let word = u64::from(u16::from_be_bytes([high, low]));
+            let (sum, carry) = self.sum.overflowing_add(word);
+            self.sum = sum + u64::from(carry);
             self.pending = None;
             bytes = rest;
         }
         let even = bytes.len() & !1;
         if cfg!(target_endian = "little") && even >= 128 {
             self.sum = u64::from(!checksum(&bytes[..even], self.sum));
-        } else {
+        } else if even != 0 {
             self.sum = sum_words(&bytes[..even], self.sum);
         }
         self.pending = bytes.get(even).copied();
