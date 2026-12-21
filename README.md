@@ -37,8 +37,10 @@ does not send probes, subscribe to sockets or alter operating-system state.
 Use `TrackedPathMtu<N>` to retain recent transmission prefixes in fixed inline
 storage and reuse the send buffer immediately.
 
-Release 0.1.0 is not published yet.
-Fragment reassembly, IPv6 jumbograms, and network policy are outside this scope.
+The development branch adds bounded caller-owned IPv4/IPv6 fragment reassembly.
+Accepted payloads are copied once into their final positions; reconstructed
+headers and payloads are returned as separate borrowed slices. IPv6 jumbograms
+and network policy remain outside this scope.
 A successful IP parse is structural validation, not automatic checksum
 verification. IPv6 extension traversal does not interpret opaque upper layers.
 
@@ -50,15 +52,13 @@ engine.
 
 ## Quick Start
 
-Rust 1.100 or later (edition 2024). In an existing Cargo project, use the
-Git dependency before the first release:
+Rust 1.100 or later (edition 2024). To try the development branch:
 
 ```sh
 cargo add ip-lattice --git https://github.com/F000NKKK/ip-lattice.git
 ```
 
-After publication, use `cargo add ip-lattice@0.1.0` instead. Registry badges may
-show no data before then.
+For the 0.1.0 release, use `cargo add ip-lattice@0.1.0` instead.
 
 Put this example in `src/main.rs` and run `cargo run`:
 
@@ -88,7 +88,7 @@ facade's `linux`, `macos` and `windows` features are empty SDK selectors.
 ## Buffer ownership and verification
 
 The Link/IP integration tests exercise Mem Materia 0.5.0 owned and borrowed
-pool leases with Link Lattice 0.2.0, VLAN/QinQ, IPv4/IPv6 and ICMP. They
+pool leases with Link Lattice 0.3.0, VLAN/QinQ, IPv4/IPv6 and ICMP. They
 check storage identity, padding, checksum rejection and allocation counts.
 These guarantees apply to the tested paths, not arbitrary application code.
 
@@ -100,6 +100,8 @@ Reproduce the integration tests and software-only throughput measurements:
 
 ```sh
 cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
+cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
+cargo bench --manifest-path integration/link-materia/Cargo.toml --bench reassembly
 cargo bench -p ip-lattice --bench packet_throughput
 cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline
 ```
