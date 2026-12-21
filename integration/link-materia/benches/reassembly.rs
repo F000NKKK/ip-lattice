@@ -141,25 +141,25 @@ fn parallel_reassembly() {
         let mut samples = [0.0; 7];
         for sample in &mut samples {
             let ready = Barrier::new(workers + 1);
-            let done = Barrier::new(workers + 1);
             let elapsed = thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
                 for _ in 0..workers {
                     let pool = &pool;
                     let ready = &ready;
-                    let done = &done;
-                    scope.spawn(move || {
+                    handles.push(scope.spawn(move || {
                         let source = [42; 1024];
                         ready.wait();
                         for _ in 0..ITERATIONS {
                             let mut lease = pool.try_acquire().unwrap();
                             assemble(black_box(lease.as_mut()), 16, &source);
                         }
-                        done.wait();
-                    });
+                    }));
                 }
                 let start = Instant::now();
                 ready.wait();
-                done.wait();
+                for handle in handles {
+                    handle.join().unwrap();
+                }
                 start.elapsed()
             });
             *sample = elapsed.as_secs_f64();
@@ -192,24 +192,24 @@ fn parallel_stack_reassembly() {
         let mut samples = [0.0; 7];
         for sample in &mut samples {
             let ready = Barrier::new(workers + 1);
-            let done = Barrier::new(workers + 1);
             let elapsed = thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
                 for _ in 0..workers {
                     let ready = &ready;
-                    let done = &done;
-                    scope.spawn(move || {
+                    handles.push(scope.spawn(move || {
                         let source = [42; 1024];
                         let mut buffer = [0; 32768];
                         ready.wait();
                         for _ in 0..ITERATIONS {
                             assemble(black_box(&mut buffer), 16, &source);
                         }
-                        done.wait();
-                    });
+                    }));
                 }
                 let start = Instant::now();
                 ready.wait();
-                done.wait();
+                for handle in handles {
+                    handle.join().unwrap();
+                }
                 start.elapsed()
             });
             *sample = elapsed.as_secs_f64();
