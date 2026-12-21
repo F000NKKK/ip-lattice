@@ -8,6 +8,10 @@ Borrowed, zero-copy access to an IPv4 packet.
 
 The parser checks version, header length and declared packet length, and excludes trailing bytes outside the packet. It exposes protocol and fragment metadata; it does not verify the IPv4 header checksum, interpret options or reassemble fragments.
 
+## In-place processing
+
+`Ipv4PacketMut` encodes and edits headers in caller-owned storage. `verify_header_checksum` explicitly checks the header; `icmp_verified` additionally verifies the ICMP checksum and rejects fragmented packets. The `icmp` module supports echo and common error messages, including quoted packets and extended quotes. Structural parsing alone does not establish checksum validity. No fragment reassembly is performed.
+
 ## Example
 
 ```rust

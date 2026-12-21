@@ -8,6 +8,10 @@ Borrowed IPv6 packet views and checked extension-header traversal.
 
 `payload()` includes the extension headers; `upper_layer()` handles supported extension headers and borrows the remaining bytes. Fragment headers require separate handling, and jumbograms are not supported. The codec does not implement socket or routing policy.
 
+## In-place processing
+
+`Ipv6PacketMut` encodes and edits headers in caller-owned storage. `icmp_verified(source, destination)` traverses supported extension headers and verifies the ICMPv6 checksum using explicit effective addresses. The `icmp` module supports echo, error messages and Neighbor Discovery codecs. The pseudo-header checksum sums address segments directly without assembling a temporary header. Fragment reassembly, jumbograms and ingress policy remain outside this codec.
+
 ## Example
 
 ```rust

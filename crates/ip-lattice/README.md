@@ -21,6 +21,13 @@ Advertisements and solicited neighbor replies through `observe_interface`.
 reachability, longest matching prefix, and router preference. Ingress policy,
 probe scheduling and operating-system integration remain with the caller.
 
+## Packet processing
+
+- `IpPacketRef::parse_v4` and `parse_v6` enforce the expected address family.
+- `IpPacketMut` provides mutable borrowed views; the original owner remains with the caller.
+- Family-specific `icmp_verified` accessors verify checksums explicitly without copying payloads. IPv6 requires effective pseudo-header addresses.
+- Integration tests exercise Link Lattice and Mem Materia owned and borrowed pool leases, including VLAN/QinQ, padding and allocation checks.
+
 ## Example
 
 ```rust

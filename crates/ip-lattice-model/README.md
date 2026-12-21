@@ -8,6 +8,18 @@ Canonical IPv4/IPv6 addresses, network prefixes, and Internet checksum primitive
 
 Prefix lengths validate their address family’s bounds, and network constructors retain the supplied address, including host bits. The model has no dependencies or runtime. The checksum helper calculates the one’s-complement Internet checksum when a caller explicitly requests it.
 
+## Streaming checksums
+
+`checksum::Checksum` accepts disjoint byte slices in wire order, preserving odd-byte boundaries without concatenation or allocation. `finish` does not consume the state.
+
+```rust
+use ip_lattice_model::checksum::{Checksum, checksum};
+
+let mut state = Checksum::new(0);
+state.update_segments([&[1, 2, 3][..], &[4, 5][..]]);
+assert_eq!(state.finish(), checksum(&[1, 2, 3, 4, 5], 0));
+```
+
 ## Example
 
 ```rust
