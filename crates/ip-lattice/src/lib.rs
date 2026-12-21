@@ -8,6 +8,100 @@ pub use ip_lattice_model as model;
 pub mod neighbor_discovery;
 pub mod path_mtu;
 
+/// Validated fragment ranges for caller-managed reassembly.
+pub mod reassembly {
+    /// Invalid fragment range.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RangeError {
+        /// A fragment contains no bytes.
+        Empty,
+        /// A non-final fragment is not aligned to eight bytes.
+        Misaligned,
+        /// The fragment exceeds the caller's datagram limit.
+        TooLarge,
+    }
+
+    /// Validated byte range of a fragment within a datagram.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct FragmentRange {
+        start: usize,
+        end: usize,
+        more: bool,
+    }
+
+    impl FragmentRange {
+        /// Validates wire offset, payload length and caller-defined size limit.
+        pub fn new(
+            offset: u16,
+            len: usize,
+            more: bool,
+            limit: usize,
+        ) -> Result<Self, RangeError> {
+            if len == 0 {
+                return Err(RangeError::Empty);
+            }
+            if more && !len.is_multiple_of(8) {
+                return Err(RangeError::Misaligned);
+            }
+            if offset > 8191 {
+                return Err(RangeError::TooLarge);
+            }
+            let start = usize::from(offset) * 8;
+            let end = start.checked_add(len).ok_or(RangeError::TooLarge)?;
+            if end > limit {
+                return Err(RangeError::TooLarge);
+            }
+            Ok(Self { start, end, more })
+        }
+
+        /// Byte range in the reassembled payload.
+        pub fn bytes(self) -> core::ops::Range<usize> {
+            self.start..self.end
+        }
+
+        /// Whether another fragment follows.
+        pub fn more_fragments(self) -> bool {
+            self.more
+        }
+
+        /// Whether two ranges overlap, including exact duplicates.
+        pub fn overlaps(self, other: Self) -> bool {
+            self.start < other.end && other.start < self.end
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn validates_ranges_and_overlap() {
+            let first = FragmentRange::new(0, 16, true, 64).unwrap();
+            let last = FragmentRange::new(2, 3, false, 64).unwrap();
+            assert_eq!(last.bytes(), 16..19);
+            assert!(!first.overlaps(last));
+            assert!(first.overlaps(first));
+            assert!(first.overlaps(FragmentRange::new(1, 8, true, 64).unwrap()));
+            assert_eq!(
+                FragmentRange::new(0, 7, true, 64),
+                Err(RangeError::Misaligned)
+            );
+            assert_eq!(
+                FragmentRange::new(0, 0, false, 64),
+                Err(RangeError::Empty)
+            );
+            assert_eq!(
+                FragmentRange::new(8, 1, false, 64),
+                Err(RangeError::TooLarge)
+            );
+            assert_eq!(
+                FragmentRange::new(1, usize::MAX, false, usize::MAX),
+                Err(RangeError::TooLarge)
+            );
+        }
+    }
+}
+
 /// Structural errors from version-independent IP packet parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketError {
