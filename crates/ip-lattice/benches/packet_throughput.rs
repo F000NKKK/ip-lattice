@@ -359,7 +359,7 @@ fn main() {
     for size in [1514, 9014] {
         let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
         let expected = reference_checksum(&bytes);
-        for segment in [63, 64, 255, 256, 511, 512, 1023, 1024] {
+        for segment in [63, 64, 127, 128, 129, 130, 255, 256, 511, 512, 1023, 1024] {
             let run = |bytes: &[u8]| {
                 let mut stream = model::checksum::Checksum::new(0);
                 for chunk in bytes.chunks(segment) {
