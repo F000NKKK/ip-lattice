@@ -28,6 +28,40 @@ probe scheduling and operating-system integration remain with the caller.
 - Family-specific `icmp_verified` accessors verify checksums explicitly without copying payloads. IPv6 requires effective pseudo-header addresses.
 - Integration tests exercise Link Lattice and Mem Materia owned and borrowed pool leases, including VLAN/QinQ, padding and allocation checks.
 
+## Fragment reassembly
+
+`IpPacketRef::upper_layer()` exposes the protocol number and borrowed payload
+for unfragmented packets. Fragmented datagrams require explicit reassembly.
+
+The `reassembly` module provides caller-owned payload storage and fixed-capacity
+range tracking. Accepted fragments are copied once into their final positions;
+no heap allocation is required by the assembly itself. Overlapping ranges and
+conflicting final lengths invalidate the datagram.
+
+```rust
+use ip_lattice::reassembly::{Assembly, FragmentRange};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut storage = [0; 11];
+    let mut assembly = Assembly::<2>::new(&mut storage);
+    assembly.insert(FragmentRange::new(1, 3, false, 11)?, b"end")?;
+    assembly.insert(FragmentRange::new(0, 8, true, 11)?, b"12345678")?;
+    assert_eq!(assembly.complete(), Some(&b"12345678end"[..]));
+    Ok(())
+}
+```
+
+For decoded packets, use `DatagramFragment::from_packet` and
+`TimedAssembly::insert_fragment` to retain datagram identity, ECN and the
+first fragment's protocol. Retain the original offset-zero packet for
+`TimedAssembly::finalize`, which returns separate borrowed header and payload
+slices. Raw range insertion does not supply enough metadata for finalization.
+
+`ReassemblyTable` bounds concurrent assemblies and discarded identities.
+The caller supplies monotonic timestamps, storage, routing-context isolation,
+expiry cleanup and admission quotas. IPv6 atomic fragments bypass the assembly
+table; this does not imply support for all IPv6 extension headers or jumbograms.
+
 ## Example
 
 ```rust
