@@ -52,17 +52,20 @@ fn ethernet_reassembly() {
             frame[64..66].copy_from_slice(&flags.to_be_bytes());
             frame[70..].fill(index as u8);
         }
-        let first = IpPacketRef::parse(&frames[0][22..]).unwrap();
+        let first_bytes = frames[0];
+        let first = IpPacketRef::parse(&first_bytes[22..]).unwrap();
         let key = DatagramFragment::from_packet(&first, 32768)
             .unwrap()
             .unwrap()
             .key();
         let mut header = [0; 40];
-        measure("qinq ipv6 slab", count, || {
+        measure("qinq ipv6 borrowed", count, || {
             let mut lease = pool.try_acquire().unwrap();
             let mut assembly = TimedAssembly::<32>::new(key, 100, lease.as_mut());
-            for bytes in frames[..count].iter().rev() {
-                let mut frame = EthernetFrame::from_owner(*black_box(bytes)).ok().unwrap();
+            for bytes in frames[..count].iter_mut().rev() {
+                let mut frame = EthernetFrame::from_owner(black_box(&mut bytes[..]))
+                    .ok()
+                    .unwrap();
                 let mut view = frame.view_mut().unwrap();
                 let inner = view.encapsulated_mut_bounded(2).unwrap();
                 let payload = inner.into_payload();
