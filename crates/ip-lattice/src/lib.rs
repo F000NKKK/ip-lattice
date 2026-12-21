@@ -452,6 +452,8 @@ pub mod reassembly {
         TooLarge,
         /// Destination header storage is insufficient.
         Buffer,
+        /// The assembled payload length contradicts the first fragment.
+        PayloadLength,
     }
 
     /// Reconstructs the IPv4 header separately from the assembled payload.
@@ -465,6 +467,9 @@ pub mod reassembly {
     ) -> Result<usize, HeaderError> {
         if first.fragment_offset() != 0 || !first.more_fragments() {
             return Err(HeaderError::NotFirst);
+        }
+        if payload_len < first.payload().len() {
+            return Err(HeaderError::PayloadLength);
         }
         let header = first.header();
         let total = header
@@ -505,6 +510,11 @@ pub mod reassembly {
             .ok_or(HeaderError::NotFirst)?;
         if fragment.offset() != 0 {
             return Err(HeaderError::NotFirst);
+        }
+        if payload_len < fragment.payload().len()
+            || (!fragment.more_fragments() && payload_len != fragment.payload().len())
+        {
+            return Err(HeaderError::PayloadLength);
         }
         let bytes = first.bytes();
         let prefix_len = bytes.len() - fragment.payload().len() - 8;
@@ -588,13 +598,14 @@ pub mod reassembly {
         }
 
         #[test]
-        fn restores_ipv6_prefix_with_extension_and_atomic_fragment() {
+        fn restores_ipv6_prefix_with_extension() {
             let mut first = [0u8; 64];
             first[0] = 0x60;
             first[5] = 24;
             first[6] = 60;
             first[40] = 44;
             first[48] = 17;
+            first[51] = 1;
             first[55] = 7;
             let packet = super::super::ipv6::Ipv6PacketRef::parse(&first).unwrap();
             let mut output = [99u8; 64];
@@ -617,6 +628,15 @@ pub mod reassembly {
                 Err(HeaderError::Buffer)
             );
             assert_eq!(output, before);
+            first[51] = 0;
+            let packet = super::super::ipv6::Ipv6PacketRef::parse(&first).unwrap();
+            assert_eq!(
+                restore_ipv6_header(&packet, 16, &mut output),
+                Err(HeaderError::PayloadLength)
+            );
+            assert_eq!(output, before);
+            assert_eq!(restore_ipv6_header(&packet, 8, &mut output), Ok(48));
+            let before = output;
             first[51] = 8;
             let packet = super::super::ipv6::Ipv6PacketRef::parse(&first).unwrap();
             assert_eq!(
