@@ -352,6 +352,11 @@ pub mod reassembly {
             self.assembly.complete()
         }
 
+        /// Whether a conflict permanently invalidated the datagram.
+        pub fn is_discarded(&self) -> bool {
+            self.assembly.is_discarded()
+        }
+
         /// Returns the original buffer regardless of assembly state.
         pub fn into_buffer(self) -> &'a mut [u8] {
             self.assembly.into_buffer()
@@ -422,7 +427,7 @@ pub mod reassembly {
                 .iter_mut()
                 .find(|slot| {
                     slot.as_ref()
-                        .is_some_and(|entry| entry.assembly.is_discarded())
+                        .is_some_and(|entry| entry.is_discarded())
                 })?
                 .take()
         }
@@ -436,14 +441,14 @@ pub mod reassembly {
         }
     }
 
-    /// Failure to reconstruct an IPv4 header.
+    /// Failure to reconstruct an IP header.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum HeaderError {
         /// IPv6 extension traversal failed.
         Extension(super::ipv6::ExtensionError),
         /// The supplied packet is not the first fragment.
         NotFirst,
-        /// The reconstructed packet exceeds the IPv4 length limit.
+        /// The reconstructed packet exceeds the IP length limit.
         TooLarge,
         /// Destination header storage is insufficient.
         Buffer,
@@ -563,6 +568,7 @@ pub mod reassembly {
                 entry.insert(key, 2, range, &[2; 8]),
                 Err(TimedError::Insert(InsertError::Overlap))
             );
+            assert!(entry.is_discarded());
             let reclaimed = table.take_discarded().unwrap();
             assert_eq!(reclaimed.into_buffer()[..8], [1; 8]);
             assert!(table.get_mut(key).is_none());
