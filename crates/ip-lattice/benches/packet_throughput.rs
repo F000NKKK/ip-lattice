@@ -535,7 +535,48 @@ fn decoded_ipv4_reassembly_throughput() {
     }
 }
 
+fn bitmap_reassembly_comparison() {
+    use ip_lattice::reassembly::{Assembly, FragmentRange};
+
+    let source = [42u8; 1024];
+    let mut buffer = [0u8; 32768];
+    for count in [2usize, 4, 8, 16, 32] {
+        let size = count * source.len();
+        let ranges: [FragmentRange; 32] = core::array::from_fn(|index| {
+            let index = index % count;
+            FragmentRange::new((index * 128) as u16, 1024, index + 1 < count, size).unwrap()
+        });
+        measure(&format!("range list {count}"), size, || {
+            let mut assembly = Assembly::<32>::new(black_box(&mut buffer));
+            for index in (0..count).rev() {
+                assembly.insert(black_box(ranges[index]), black_box(&source)).unwrap();
+            }
+            black_box(assembly.complete().unwrap());
+        });
+        measure(&format!("bitmap prototype {count}"), size, || {
+            let mut occupied = [0u64; 64];
+            let mut received = 0;
+            let buffer = black_box(&mut buffer);
+            for index in (0..count).rev() {
+                let range = black_box(ranges[index]).bytes();
+                let blocks = range.start / 8..range.end / 8;
+                for block in blocks.clone() {
+                    assert_eq!(occupied[block / 64] & (1u64 << (block % 64)), 0);
+                }
+                for block in blocks {
+                    occupied[block / 64] |= 1u64 << (block % 64);
+                }
+                received += range.len();
+                buffer[range].copy_from_slice(black_box(&source));
+            }
+            assert_eq!(received, size);
+            black_box(&buffer[..size]);
+        });
+    }
+}
+
 fn main() {
+    bitmap_reassembly_comparison();
     decoded_ipv4_reassembly_throughput();
     decoded_reassembly_throughput();
     reassembly_throughput();
