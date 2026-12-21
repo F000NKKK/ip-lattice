@@ -230,7 +230,9 @@ pub mod reassembly {
 
         /// Extracts fragment identity and bytes without copying.
         ///
-        /// Unfragmented packets return None. Header checksums and routing
+        /// Unfragmented packets and IPv6 atomic fragments return None.
+        /// Atomic fragments must be normalized separately, without reassembly.
+        /// Header checksums and routing
         /// context must be validated separately by the caller.
         pub fn from_packet(
             packet: &super::IpPacketRef<'a>,
@@ -258,6 +260,9 @@ pub mod reassembly {
                     else {
                         return Ok(None);
                     };
+                    if fragment.offset() == 0 && !fragment.more_fragments() {
+                        return Ok(None);
+                    }
                     (
                         DatagramKey::V6 {
                             source: packet.source(),
@@ -677,6 +682,18 @@ pub mod reassembly {
                 Err(HeaderError::Buffer)
             );
             assert_eq!(output, before);
+        }
+
+        #[test]
+        fn atomic_ipv6_fragment_bypasses_reassembly() {
+            let mut bytes = [0u8; 56];
+            bytes[0] = 0x60;
+            bytes[5] = 16;
+            bytes[6] = 44;
+            bytes[40] = 17;
+            bytes[47] = 7;
+            let packet = super::super::IpPacketRef::parse(&bytes).unwrap();
+            assert!(DatagramFragment::from_packet(&packet, 64).unwrap().is_none());
         }
 
         #[test]
