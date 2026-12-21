@@ -52,3 +52,70 @@ fn fragment_crossing_bitmap_word_boundary_matches_range_list() {
     }
     assert_eq!(bitmap.complete().unwrap().len(), 521);
 }
+
+#[test]
+fn conflicting_fragments_poison_both_assemblies_without_writing() {
+    use ip_lattice::reassembly::InsertError;
+
+    let first = FragmentRange::new(0, 16, true, 64).unwrap();
+    let valid_tail = FragmentRange::new(2, 8, false, 64).unwrap();
+    for conflict in [
+        first,
+        FragmentRange::new(1, 16, true, 64).unwrap(),
+        FragmentRange::new(1, 3, false, 64).unwrap(),
+    ] {
+        let mut left = [0; 64];
+        let mut right = [0; 64];
+        {
+            let mut list = Assembly::<4>::new(&mut left);
+            let mut bitmap = BitmapAssembly::new(&mut right);
+            list.insert(first, &[1; 16]).unwrap();
+            bitmap.insert(first, &[1; 16]).unwrap();
+            let payload = &[9; 16][..conflict.bytes().len()];
+            assert!(list.insert(conflict, payload).is_err());
+            assert!(bitmap.insert(conflict, payload).is_err());
+            assert!(matches!(
+                list.insert(valid_tail, &[2; 8]),
+                Err(InsertError::Discarded)
+            ));
+            assert!(matches!(
+                bitmap.insert(valid_tail, &[2; 8]),
+                Err(InsertError::Discarded)
+            ));
+            assert!(list.complete().is_none());
+            assert!(bitmap.complete().is_none());
+        }
+        assert_eq!(left, right);
+        assert_eq!(&right[..16], &[1; 16]);
+        assert_eq!(&right[16..], &[0; 48]);
+    }
+}
+
+#[test]
+fn conflicting_final_lengths_are_rejected_before_copying() {
+    use ip_lattice::reassembly::InsertError;
+
+    let mut left = [0; 64];
+    let mut right = [0; 64];
+    {
+        let mut list = Assembly::<4>::new(&mut left);
+        let mut bitmap = BitmapAssembly::new(&mut right);
+        let tail = FragmentRange::new(4, 3, false, 64).unwrap();
+        let conflict = FragmentRange::new(2, 3, false, 64).unwrap();
+        list.insert(tail, &[1; 3]).unwrap();
+        bitmap.insert(tail, &[1; 3]).unwrap();
+        assert!(matches!(
+            list.insert(conflict, &[9; 3]),
+            Err(InsertError::FinalLength)
+        ));
+        assert!(matches!(
+            bitmap.insert(conflict, &[9; 3]),
+            Err(InsertError::FinalLength)
+        ));
+        assert!(list.complete().is_none());
+        assert!(bitmap.complete().is_none());
+    }
+    assert_eq!(left, right);
+    assert_eq!(&right[16..19], &[0; 3]);
+    assert_eq!(&right[32..35], &[1; 3]);
+}
