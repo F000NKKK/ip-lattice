@@ -214,38 +214,41 @@ impl<'a> Ipv6PacketRef<'a> {
     }
 
     fn walk_extensions(
+        protocol: u8,
+        payload: &'a [u8],
+    ) -> Result<UpperLayerRef<'a>, ExtensionError> {
+        let (protocol, payload) = Self::extension_terminal(protocol, payload)?;
+        match protocol {
+            44 => {
+                if payload.len() < 8 {
+                    return Err(ExtensionError::Truncated);
+                }
+                Err(ExtensionError::Fragmented)
+            }
+            59 => Ok(UpperLayerRef {
+                protocol,
+                payload: &payload[..0],
+            }),
+            _ => Ok(UpperLayerRef { protocol, payload }),
+        }
+    }
+
+    fn extension_terminal(
         mut protocol: u8,
         mut payload: &'a [u8],
-    ) -> Result<UpperLayerRef<'a>, ExtensionError> {
+    ) -> Result<(u8, &'a [u8]), ExtensionError> {
         let mut first = true;
-
-        loop {
-            match protocol {
-                0 | 43 | 60 => {
-                    if protocol == 0 && !first {
-                        return Err(ExtensionError::MisplacedHopByHop);
-                    }
-                    let prefix = payload.get(..2).ok_or(ExtensionError::Truncated)?;
-                    let len = (usize::from(prefix[1]) + 1) * 8;
-                    protocol = prefix[0];
-                    payload = payload.get(len..).ok_or(ExtensionError::Truncated)?;
-                    first = false;
-                }
-                44 => {
-                    if payload.len() < 8 {
-                        return Err(ExtensionError::Truncated);
-                    }
-                    return Err(ExtensionError::Fragmented);
-                }
-                59 => {
-                    return Ok(UpperLayerRef {
-                        protocol,
-                        payload: &payload[..0],
-                    });
-                }
-                _ => return Ok(UpperLayerRef { protocol, payload }),
+        while matches!(protocol, 0 | 43 | 60) {
+            if protocol == 0 && !first {
+                return Err(ExtensionError::MisplacedHopByHop);
             }
+            let prefix = payload.get(..2).ok_or(ExtensionError::Truncated)?;
+            let len = (usize::from(prefix[1]) + 1) * 8;
+            protocol = prefix[0];
+            payload = payload.get(len..).ok_or(ExtensionError::Truncated)?;
+            first = false;
         }
+        Ok((protocol, payload))
     }
 
     /// Locates a Fragment header after supported extension headers.
@@ -253,31 +256,15 @@ impl<'a> Ipv6PacketRef<'a> {
     /// Does not reassemble or validate fragment ranges. Opaque protocols
     /// terminate traversal, and trailing link padding is excluded.
     pub fn fragment(&self) -> Result<Option<FragmentRef<'a>>, ExtensionError> {
-        let mut protocol = self.next_header();
-        let mut payload = self.payload();
-        let mut first = true;
-        loop {
-            match protocol {
-                0 | 43 | 60 => {
-                    if protocol == 0 && !first {
-                        return Err(ExtensionError::MisplacedHopByHop);
-                    }
-                    let prefix = payload.get(..2).ok_or(ExtensionError::Truncated)?;
-                    let len = (usize::from(prefix[1]) + 1) * 8;
-                    protocol = prefix[0];
-                    payload = payload.get(len..).ok_or(ExtensionError::Truncated)?;
-                    first = false;
-                }
-                44 => {
-                    let header = payload.get(..8).ok_or(ExtensionError::Truncated)?;
-                    return Ok(Some(FragmentRef {
-                        header,
-                        payload: &payload[8..],
-                    }));
-                }
-                _ => return Ok(None),
-            }
+        let (protocol, payload) = Self::extension_terminal(self.next_header(), self.payload())?;
+        if protocol != 44 {
+            return Ok(None);
         }
+        let header = payload.get(..8).ok_or(ExtensionError::Truncated)?;
+        Ok(Some(FragmentRef {
+            header,
+            payload: &payload[8..],
+        }))
     }
 
     /// Eight-bit traffic class.
