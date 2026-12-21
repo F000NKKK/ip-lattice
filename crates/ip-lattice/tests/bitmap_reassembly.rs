@@ -161,3 +161,58 @@ fn range_capacity_exhaustion_does_not_limit_bitmap_coverage() {
     assert!(list.complete().is_none());
     assert_eq!(bitmap.complete().unwrap(), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2]);
 }
+
+#[test]
+fn randomized_partitions_and_arrival_orders_match() {
+    fn next(state: &mut u64) -> usize {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        (*state >> 32) as usize
+    }
+
+    let mut state = 0x1234_5678_9abc_def0u64;
+    for _ in 0..256 {
+        let count = 2 + next(&mut state) % 63;
+        let mut lengths = [0usize; 64];
+        for len in &mut lengths[..count - 1] {
+            *len = 8 * (1 + next(&mut state) % 128);
+        }
+        lengths[count - 1] = 1 + next(&mut state) % 1024;
+        let size: usize = lengths[..count].iter().sum();
+        let mut offset = 0;
+        let ranges: Vec<_> = lengths[..count]
+            .iter()
+            .enumerate()
+            .map(|(index, &len)| {
+                let range = FragmentRange::new(
+                    (offset / 8) as u16,
+                    len,
+                    index + 1 < count,
+                    size,
+                )
+                .unwrap();
+                offset += len;
+                range
+            })
+            .collect();
+        let mut order: Vec<_> = (0..count).collect();
+        for index in (1..count).rev() {
+            order.swap(index, next(&mut state) % (index + 1));
+        }
+        let source: Vec<u8> = (0..size).map(|_| next(&mut state) as u8).collect();
+        let mut left = vec![0; size];
+        let mut right = vec![0; size];
+        let mut list = Assembly::<64>::new(&mut left);
+        let mut bitmap = BitmapAssembly::new(&mut right);
+        for (step, index) in order.into_iter().enumerate() {
+            let range = ranges[index];
+            let payload = &source[range.bytes()];
+            list.insert(range, payload).unwrap();
+            bitmap.insert(range, payload).unwrap();
+            assert_eq!(list.complete(), bitmap.complete());
+            assert_eq!(bitmap.complete().is_some(), step + 1 == count);
+        }
+        assert_eq!(bitmap.complete(), Some(source.as_slice()));
+    }
+}
