@@ -498,6 +498,39 @@ pub mod reassembly {
         }
 
         #[test]
+        fn restores_ipv4_header_with_options_and_checksum() {
+            let mut first = [0u8; 32];
+            first[0] = 0x46;
+            first[3] = 32;
+            first[5] = 7;
+            first[6] = 0x20;
+            first[8] = 64;
+            first[9] = 17;
+            first[20..24].copy_from_slice(&[1, 1, 0, 0]);
+            let packet = super::super::ipv4::Ipv4PacketRef::parse(&first).unwrap();
+            let mut output = [99u8; 40];
+            assert_eq!(restore_ipv4_header(&packet, 16, &mut output), Ok(24));
+            assert_eq!(&output[24..], &[99; 16]);
+            assert_eq!(&output[20..24], &first[20..24]);
+            let restored = super::super::ipv4::Ipv4PacketRef::parse(&output).unwrap();
+            assert!(restored.verify_header_checksum());
+            assert!(!restored.is_fragmented());
+            assert_eq!(restored.identification(), 7);
+            assert_eq!(restored.payload().len(), 16);
+            let before = output;
+            assert_eq!(
+                restore_ipv4_header(&packet, 65535, &mut output),
+                Err(HeaderError::TooLarge)
+            );
+            assert_eq!(output, before);
+            assert_eq!(
+                restore_ipv4_header(&packet, 16, &mut output[..23]),
+                Err(HeaderError::Buffer)
+            );
+            assert_eq!(output, before);
+        }
+
+        #[test]
         fn decodes_fragment_ranges_without_link_padding() {
             let mut v4 = [0u8; 32];
             v4[0] = 0x45;
