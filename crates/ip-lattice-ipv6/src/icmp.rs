@@ -13,10 +13,15 @@ pub fn message_checksum(
     destination: Ipv6Address,
 ) -> Option<u16> {
     let length = u32::try_from(bytes.len()).ok()?;
-    let sum = sum_words(&std::net::Ipv6Addr::from(source).octets(), 0);
-    let sum = sum_words(&std::net::Ipv6Addr::from(destination).octets(), sum);
-    let sum = sum_words(&length.to_be_bytes(), sum);
-    let sum = sum_words(&[0, 0, 0, 58], sum);
+    let sum = source
+        .segments()
+        .into_iter()
+        .chain(destination.segments())
+        .map(u64::from)
+        .sum::<u64>()
+        + u64::from(length >> 16)
+        + u64::from(length & 0xffff)
+        + 58;
     Some(checksum(bytes, sum))
 }
 
