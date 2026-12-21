@@ -536,6 +536,45 @@ pub mod reassembly {
         }
 
         #[test]
+        fn restores_ipv6_prefix_with_extension_and_atomic_fragment() {
+            let mut first = [0u8; 64];
+            first[0] = 0x60;
+            first[5] = 24;
+            first[6] = 60;
+            first[40] = 44;
+            first[48] = 17;
+            first[55] = 7;
+            let packet = super::super::ipv6::Ipv6PacketRef::parse(&first).unwrap();
+            let mut output = [99u8; 64];
+            assert_eq!(restore_ipv6_header(&packet, 16, &mut output), Ok(48));
+            assert_eq!(output[6], 60);
+            assert_eq!(output[40], 17);
+            assert_eq!(&output[48..], &[99; 16]);
+            let restored = super::super::ipv6::Ipv6PacketRef::parse(&output).unwrap();
+            assert!(restored.fragment().unwrap().is_none());
+            let upper = restored.upper_layer().unwrap();
+            assert_eq!(upper.protocol(), 17);
+            assert_eq!(upper.payload().len(), 16);
+            let before = output;
+            assert_eq!(
+                restore_ipv6_header(&packet, 65535, &mut output),
+                Err(HeaderError::TooLarge)
+            );
+            assert_eq!(
+                restore_ipv6_header(&packet, 16, &mut output[..47]),
+                Err(HeaderError::Buffer)
+            );
+            assert_eq!(output, before);
+            first[51] = 8;
+            let packet = super::super::ipv6::Ipv6PacketRef::parse(&first).unwrap();
+            assert_eq!(
+                restore_ipv6_header(&packet, 16, &mut output),
+                Err(HeaderError::NotFirst)
+            );
+            assert_eq!(output, before);
+        }
+
+        #[test]
         fn restores_ipv4_header_with_options_and_checksum() {
             let mut first = [0u8; 32];
             first[0] = 0x46;
