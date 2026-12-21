@@ -363,6 +363,24 @@ fn icmpv6_pseudo_header_comparison() {
             + 58;
         checksum(bytes, sum)
     };
+    // Exercise carry propagation and both words of the 32-bit length.
+    let addresses = [
+        model::Ipv6Address::new([0; 8]),
+        model::Ipv6Address::new([u16::MAX; 8]),
+        source,
+        destination,
+    ];
+    let data: Vec<u8> = (0..65537).map(|i| (i * 37 + 11) as u8).collect();
+    for size in [0, 1, 7, 8, 9, 127, 128, 129, 65535, 65536, 65537] {
+        let bytes = &data[..size];
+        for source in addresses {
+            for destination in addresses {
+                let expected = ipv6::icmp::message_checksum(bytes, source, destination);
+                assert_eq!(expected, Some(combined(bytes, source, destination)));
+                assert_eq!(expected, Some(direct(bytes, source, destination)));
+            }
+        }
+    }
     for size in [8, 9, 24, 64, 1514, 9014] {
         let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
         assert_eq!(
