@@ -567,7 +567,40 @@ fn bitmap_reassembly_comparison() {
     }
 }
 
+fn fragmented_metadata_comparison() {
+    use std::mem::size_of;
+
+    println!("bitmap metadata: {} bytes", size_of::<BitmapAssembly<'static>>());
+    fn compare<const N: usize>() {
+        use ip_lattice::reassembly::{Assembly, FragmentRange};
+        let size = N * 8;
+        let mut buffer = vec![0u8; size];
+        let ranges: Vec<_> = (0..N)
+            .map(|index| FragmentRange::new(index as u16, 8, index + 1 < N, size).unwrap())
+            .collect();
+        println!("range list capacity {N}: {} bytes", std::mem::size_of::<Assembly<'static, N>>());
+        measure(&format!("tiny range list {N}"), size, || {
+            let mut assembly = Assembly::<N>::new(black_box(&mut buffer));
+            for &range in ranges.iter().rev() {
+                assembly.insert(black_box(range), black_box(&[42; 8])).unwrap();
+            }
+            black_box(assembly.complete().unwrap());
+        });
+        measure(&format!("tiny bitmap {N}"), size, || {
+            let mut assembly = BitmapAssembly::new(black_box(&mut buffer));
+            for &range in ranges.iter().rev() {
+                assembly.insert(black_box(range), black_box(&[42; 8])).unwrap();
+            }
+            black_box(assembly.complete().unwrap());
+        });
+    }
+    compare::<32>();
+    compare::<64>();
+    compare::<128>();
+}
+
 fn main() {
+    fragmented_metadata_comparison();
     bitmap_reassembly_comparison();
     decoded_ipv4_reassembly_throughput();
     decoded_reassembly_throughput();
