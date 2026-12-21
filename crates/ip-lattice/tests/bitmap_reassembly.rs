@@ -119,3 +119,45 @@ fn conflicting_final_lengths_are_rejected_before_copying() {
     assert_eq!(&right[16..19], &[0; 3]);
     assert_eq!(&right[32..35], &[1; 3]);
 }
+
+#[test]
+fn maximum_datagram_with_minimum_fragments_matches_range_list() {
+    const SIZE: usize = 65535;
+    let mut left = vec![0; SIZE];
+    let mut right = vec![0; SIZE];
+    let mut list = Assembly::<8192>::new(&mut left);
+    let mut bitmap = BitmapAssembly::new(&mut right);
+    for index in (0..8192usize).rev() {
+        let last = index == 8191;
+        let len = if last { 7 } else { 8 };
+        let range = FragmentRange::new(index as u16, len, !last, SIZE).unwrap();
+        let payload = [index as u8; 8];
+        list.insert(range, &payload[..len]).unwrap();
+        bitmap.insert(range, &payload[..len]).unwrap();
+        assert_eq!(list.complete().is_some(), index == 0);
+        assert_eq!(bitmap.complete().is_some(), index == 0);
+    }
+    assert_eq!(list.complete(), bitmap.complete());
+    assert_eq!(bitmap.complete().unwrap().len(), SIZE);
+}
+
+#[test]
+fn range_capacity_exhaustion_does_not_limit_bitmap_coverage() {
+    use ip_lattice::reassembly::InsertError;
+
+    let mut left = [0; 24];
+    let mut right = [0; 24];
+    let mut list = Assembly::<1>::new(&mut left);
+    let mut bitmap = BitmapAssembly::new(&mut right);
+    let first = FragmentRange::new(0, 8, true, 24).unwrap();
+    let tail = FragmentRange::new(1, 8, false, 24).unwrap();
+    list.insert(first, &[1; 8]).unwrap();
+    bitmap.insert(first, &[1; 8]).unwrap();
+    assert!(matches!(
+        list.insert(tail, &[2; 8]),
+        Err(InsertError::Capacity)
+    ));
+    bitmap.insert(tail, &[2; 8]).unwrap();
+    assert!(list.complete().is_none());
+    assert_eq!(bitmap.complete().unwrap(), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2]);
+}
