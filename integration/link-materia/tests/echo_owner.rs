@@ -262,3 +262,60 @@ fn reassembly_uses_original_materia_slot_without_allocations() {
     drop(lease);
     assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
 }
+
+#[test]
+fn ethernet_ipv4_fragments_reassemble_in_materia_slot() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{DatagramFragment, TimedAssembly};
+
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    let mut first = [0u8; 42];
+    first[12..14].copy_from_slice(&[8, 0]);
+    first[14] = 0x45;
+    first[17] = 28;
+    first[20] = 0x20;
+    first[22] = 64;
+    first[23] = 17;
+    first[34..].fill(42);
+    let mut last = first;
+    last[20] = 0;
+    last[21] = 1;
+    last[34..].fill(77);
+    let mut header = [0; 36];
+
+    COUNT.with(|count| count.set(Some(0)));
+    let mut first = EthernetFrame::from_owner(first).ok().unwrap();
+    let mut last = EthernetFrame::from_owner(last).ok().unwrap();
+    let mut first_view = first.view_mut().unwrap();
+    let mut last_view = last.view_mut().unwrap();
+    let first_inner = first_view.encapsulated_mut_bounded(0).unwrap();
+    let last_inner = last_view.encapsulated_mut_bounded(0).unwrap();
+    assert_eq!(first_inner.ether_type(), EtherType::IPV4);
+    assert_eq!(last_inner.ether_type(), EtherType::IPV4);
+    let first_bytes = first_inner.into_payload();
+    let last_bytes = last_inner.into_payload();
+    let first = IpPacketRef::parse(&first_bytes).unwrap();
+    let last = IpPacketRef::parse(&last_bytes).unwrap();
+    let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+    let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+    {
+        let mut assembly = TimedAssembly::<2>::new(a.key(), 100, lease.as_mut());
+        assembly.insert_fragment(1, b).unwrap();
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut header).unwrap();
+        assert_eq!(packet.payload.as_ptr(), base);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header.len(), 20);
+    }
+    assert!(
+        ipv4::Ipv4PacketRef::parse(&header)
+            .unwrap()
+            .verify_header_checksum()
+    );
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    drop(lease);
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+}
