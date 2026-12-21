@@ -153,9 +153,7 @@ impl<'a, const N: usize> Assembly<'a, N> {
             return Err(InsertError::Buffer);
         }
         if self.final_len.is_some_and(|end| {
-            range.end > end
-                || (!range.more && range.end != end)
-                || (range.more && range.end >= end)
+            range.end > end || (!range.more && range.end != end) || (range.more && range.end >= end)
         }) {
             self.discarded = true;
             return Err(InsertError::FinalLength);
@@ -323,8 +321,7 @@ impl<'a> DatagramFragment<'a> {
                 )
             }
             super::IpPacketRef::V6(packet) => {
-                let Some(fragment) = packet.fragment().map_err(FragmentError::Extension)?
-                else {
+                let Some(fragment) = packet.fragment().map_err(FragmentError::Extension)? else {
                     return Ok(None);
                 };
                 if fragment.offset() == 0 && !fragment.more_fragments() {
@@ -534,10 +531,7 @@ impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
     }
 
     /// Registers a datagram, returning it unchanged on duplicate or capacity failure.
-    pub fn register(
-        &mut self,
-        assembly: TimedAssembly<'a, N>,
-    ) -> Result<(), TimedAssembly<'a, N>> {
+    pub fn register(&mut self, assembly: TimedAssembly<'a, N>) -> Result<(), TimedAssembly<'a, N>> {
         if self
             .discarded
             .iter()
