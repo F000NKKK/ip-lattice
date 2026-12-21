@@ -221,3 +221,44 @@ fn rejected_frames_and_packets_keep_their_pool_slots() {
     assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
     assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
 }
+
+#[test]
+fn reassembly_uses_original_materia_slot_without_allocations() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{DatagramFragment, TimedAssembly};
+
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    let mut first = [0u8; 56];
+    first[0] = 0x60;
+    first[5] = 16;
+    first[6] = 44;
+    first[40] = 17;
+    first[43] = 1;
+    first[48..].fill(42);
+    let mut last = first;
+    last[43] = 8;
+    last[48..].fill(77);
+    let first = IpPacketRef::parse(&first).unwrap();
+    let last = IpPacketRef::parse(&last).unwrap();
+    let mut header = [0; 40];
+
+    COUNT.with(|count| count.set(Some(0)));
+    let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+    let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+    {
+        let mut assembly = TimedAssembly::<2>::new(a.key(), 100, lease.as_mut());
+        assembly.insert_fragment(1, b).unwrap();
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut header).unwrap();
+        assert_eq!(packet.payload.as_ptr(), base);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header[6], 17);
+    }
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    assert!(pool.try_acquire().is_err());
+    drop(lease);
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+}
