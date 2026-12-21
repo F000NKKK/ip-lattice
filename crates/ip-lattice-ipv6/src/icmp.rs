@@ -325,6 +325,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pseudo_header_checksum_matches_independent_wire_reference() {
+        let addresses = [
+            Ipv6Address::new([0; 8]),
+            Ipv6Address::new([u16::MAX; 8]),
+            Ipv6Address::new([0x2001, 0xdb8, 1, 2, 3, 4, 5, 6]),
+        ];
+        let data: Vec<u8> = (0..65537).map(|i| (i * 37 + 11) as u8).collect();
+        for length in [0, 1, 8, 9, 127, 128, 129, 65535, 65536, 65537] {
+            for source in addresses {
+                for destination in addresses {
+                    let mut sum = 0u64;
+                    let wire = std::net::Ipv6Addr::from(source)
+                        .octets()
+                        .into_iter()
+                        .chain(std::net::Ipv6Addr::from(destination).octets())
+                        .chain((length as u32).to_be_bytes())
+                        .chain([0, 0, 0, 58])
+                        .chain(data[..length].iter().copied());
+                    for (index, byte) in wire.enumerate() {
+                        sum += if index % 2 == 0 {
+                            u64::from(byte) << 8
+                        } else {
+                            u64::from(byte)
+                        };
+                    }
+                    while sum > 0xffff {
+                        sum = (sum & 0xffff) + (sum >> 16);
+                    }
+                    assert_eq!(
+                        message_checksum(&data[..length], source, destination),
+                        Some(!(sum as u16))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn verified_parse_checks_message_and_pseudo_header() {
         let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
         let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
