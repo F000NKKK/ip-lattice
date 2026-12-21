@@ -199,6 +199,8 @@ pub mod reassembly {
         key: DatagramKey,
         /// Validated fragment range.
         range: FragmentRange,
+        /// Protocol following the fragment header.
+        next_header: u8,
         /// Original fragment payload.
         payload: &'a [u8],
     }
@@ -223,6 +225,11 @@ pub mod reassembly {
             self.range
         }
 
+        /// Protocol number carried by the IPv4 or IPv6 Fragment header.
+        pub fn next_header(&self) -> u8 {
+            self.next_header
+        }
+
         /// Borrowed fragment bytes.
         pub fn payload(&self) -> &'a [u8] {
             self.payload
@@ -238,7 +245,7 @@ pub mod reassembly {
             packet: &super::IpPacketRef<'a>,
             limit: usize,
         ) -> Result<Option<Self>, FragmentError> {
-            let (key, offset, more, payload) = match packet {
+            let (key, offset, more, next_header, payload) = match packet {
                 super::IpPacketRef::V4(packet) => {
                     if !packet.is_fragmented() {
                         return Ok(None);
@@ -252,6 +259,7 @@ pub mod reassembly {
                         },
                         packet.fragment_offset(),
                         packet.more_fragments(),
+                        packet.protocol(),
                         packet.payload(),
                     )
                 }
@@ -271,6 +279,7 @@ pub mod reassembly {
                         },
                         fragment.offset(),
                         fragment.more_fragments(),
+                        fragment.next_header(),
                         fragment.payload(),
                     )
                 }
@@ -280,6 +289,7 @@ pub mod reassembly {
             Ok(Some(Self {
                 key,
                 range,
+                next_header,
                 payload,
             }))
         }
@@ -707,6 +717,7 @@ pub mod reassembly {
             v4[9] = 17;
             let packet = super::super::IpPacketRef::parse(&v4).unwrap();
             let fragment = DatagramFragment::from_packet(&packet, 64).unwrap().unwrap();
+            assert_eq!(fragment.next_header(), 17);
             assert_eq!(fragment.range().bytes(), 0..8);
             assert!(fragment.range().more_fragments());
             assert_eq!(fragment.payload().as_ptr(), v4[20..].as_ptr());
@@ -728,6 +739,7 @@ pub mod reassembly {
             v6[47] = 7;
             let packet = super::super::IpPacketRef::parse(&v6).unwrap();
             let fragment = DatagramFragment::from_packet(&packet, 64).unwrap().unwrap();
+            assert_eq!(fragment.next_header(), 17);
             assert_eq!(fragment.range().bytes(), 8..16);
             assert!(!fragment.range().more_fragments());
             assert_eq!(fragment.payload().as_ptr(), v6[48..].as_ptr());
