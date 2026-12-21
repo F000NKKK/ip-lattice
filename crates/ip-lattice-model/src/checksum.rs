@@ -115,7 +115,11 @@ impl Checksum {
             bytes = rest;
         }
         let even = bytes.len() & !1;
-        self.sum = sum_words(&bytes[..even], self.sum);
+        if cfg!(target_endian = "little") && even >= 128 {
+            self.sum = u64::from(!checksum(&bytes[..even], self.sum));
+        } else {
+            self.sum = sum_words(&bytes[..even], self.sum);
+        }
         self.pending = bytes.get(even).copied();
     }
 
@@ -149,6 +153,20 @@ pub fn replace_word(checksum: u16, old: u16, new: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_checksum_matches_large_segments() {
+        let data = [0xff; 2051];
+        for initial in [0, 1, u64::MAX - 1, u64::MAX] {
+            for size in [63, 64, 127, 128, 129, 255, 256, 511, 512, 1023, 1024] {
+                let mut stream = Checksum::new(initial);
+                for chunk in data.chunks(size) {
+                    stream.update(chunk);
+                }
+                assert_eq!(stream.finish(), checksum(&data, initial));
+            }
+        }
+    }
 
     #[test]
     fn streaming_checksum_accepts_disjoint_storage() {
