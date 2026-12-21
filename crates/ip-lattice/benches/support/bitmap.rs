@@ -36,8 +36,7 @@ impl<'a> BitmapAssembly<'a> {
             range.end > end
                 || (fragment.more_fragments() && range.end >= end)
                 || (!fragment.more_fragments() && range.end != end)
-        }) || (!fragment.more_fragments() && self.max_end >= range.end && self.received != 0)
-        {
+        }) {
             self.discarded = true;
             return Err(InsertError::FinalLength);
         }
@@ -49,6 +48,10 @@ impl<'a> BitmapAssembly<'a> {
                 self.discarded = true;
                 return Err(InsertError::Overlap);
             }
+        }
+        if !fragment.more_fragments() && self.max_end >= range.end && self.received != 0 {
+            self.discarded = true;
+            return Err(InsertError::FinalLength);
         }
         for word in words {
             self.occupied[word] |= bitmap_word_mask(start, end, word);
