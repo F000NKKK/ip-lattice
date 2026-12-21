@@ -166,7 +166,7 @@ def published_from(name, version):
             raise
         if not any(json.loads(row)["vers"] == version for row in rows):
             return None
-        raise RuntimeError(f"{name} {version} exists in the index but its archive is not available; retry later") from exc
+        data = wait_for_archive(request, name, version)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         vcs = f"{name}-{version}/.cargo_vcs_info.json"
         with archive.extractfile(vcs) as entry:
@@ -174,6 +174,20 @@ def published_from(name, version):
     if info.get("dirty", False):
         raise ValueError(f"{name} {version} was published from dirty sources")
     return info["sha1"]
+
+
+def wait_for_archive(request, name, version):
+    """Retry only archives whose version is already confirmed in the index."""
+    for attempt in range(6):
+        time.sleep(min(5 * 2 ** attempt, 60))
+        try:
+            with urlopen(request, timeout=30) as response:
+                return response.read()
+        except HTTPError as exc:
+            if exc.code not in (403, 404) or attempt == 5:
+                raise RuntimeError(
+                    f"{name} {version}: indexed archive unavailable"
+                ) from exc
 
 
 def retry_delay(message, attempt, now=None):

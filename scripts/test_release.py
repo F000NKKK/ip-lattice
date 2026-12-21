@@ -6,6 +6,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import release
 
@@ -59,6 +60,25 @@ class ReleaseTests(unittest.TestCase):
             release.publish_package("ip-lattice-model", "0.1.0", sha)
             run.assert_called_once()
             sleep.assert_called_once_with(60)
+
+    def test_indexed_archive_retries_transient_missing_object(self):
+        missing = HTTPError("https://example.invalid", 404, "missing", None, None)
+        with (
+            patch.object(release, "urlopen", side_effect=[missing, io.BytesIO(b"archive")]),
+            patch.object(release.time, "sleep") as sleep,
+        ):
+            self.assertEqual(release.wait_for_archive(None, "ip-lattice", "0.1.0"), b"archive")
+            self.assertEqual(sleep.call_count, 2)
+
+    def test_indexed_archive_does_not_retry_other_http_errors(self):
+        error = HTTPError("https://example.invalid", 500, "error", None, None)
+        with (
+            patch.object(release, "urlopen", side_effect=error) as fetch,
+            patch.object(release.time, "sleep"),
+        ):
+            with self.assertRaises(RuntimeError):
+                release.wait_for_archive(None, "ip-lattice", "0.1.0")
+            fetch.assert_called_once()
 
     def test_archive_rejects_path_escape(self):
         data = io.BytesIO()
