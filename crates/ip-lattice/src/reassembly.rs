@@ -431,8 +431,7 @@ impl<'a, const N: usize> TimedAssembly<'a, N> {
         if key != self.key {
             return Err(TimedError::Identity);
         }
-        self.assembly
-            .insert(range, payload)
+        PayloadAssembly::insert(&mut self.assembly, range, payload)
             .map_err(TimedError::Insert)?;
         self.raw_metadata_missing = true;
         Ok(())
@@ -456,11 +455,10 @@ impl<'a, const N: usize> TimedAssembly<'a, N> {
         let mut ecn = self.ecn;
         ecn.observe(fragment.ecn);
         if ecn.resolve().is_none() {
-            self.assembly.discarded = true;
+            PayloadAssembly::discard(&mut self.assembly);
             return Err(TimedError::EcnConflict);
         }
-        self.assembly
-            .insert(fragment.range, fragment.payload)
+        PayloadAssembly::insert(&mut self.assembly, fragment.range, fragment.payload)
             .map_err(TimedError::Insert)?;
         self.ecn = ecn;
         if fragment.range.start == 0 {
@@ -492,17 +490,17 @@ impl<'a, const N: usize> TimedAssembly<'a, N> {
         if self.expired(now) {
             return None;
         }
-        self.assembly.complete()
+        PayloadAssembly::complete(&self.assembly)
     }
 
     /// Whether a conflict permanently invalidated the datagram.
     pub fn is_discarded(&self) -> bool {
-        self.assembly.is_discarded()
+        PayloadAssembly::is_discarded(&self.assembly)
     }
 
     /// Returns the original buffer regardless of assembly state.
     pub fn into_buffer(self) -> &'a mut [u8] {
-        self.assembly.into_buffer()
+        PayloadAssembly::into_buffer(self.assembly)
     }
 }
 
@@ -1421,3 +1419,34 @@ mod tests {
 
 mod bitmap;
 pub use bitmap::BitmapAssembly;
+
+/// Internal payload storage contract shared by reassembly algorithms.
+trait PayloadAssembly<'a> {
+    fn insert(&mut self, range: FragmentRange, payload: &[u8]) -> Result<(), InsertError>;
+    fn complete(&self) -> Option<&[u8]>;
+    fn is_discarded(&self) -> bool;
+    fn discard(&mut self);
+    fn into_buffer(self) -> &'a mut [u8];
+}
+
+impl<'a, const N: usize> PayloadAssembly<'a> for Assembly<'a, N> {
+    fn insert(&mut self, range: FragmentRange, payload: &[u8]) -> Result<(), InsertError> {
+        Assembly::insert(self, range, payload)
+    }
+
+    fn complete(&self) -> Option<&[u8]> {
+        Assembly::complete(self)
+    }
+
+    fn is_discarded(&self) -> bool {
+        Assembly::is_discarded(self)
+    }
+
+    fn discard(&mut self) {
+        self.discarded = true;
+    }
+
+    fn into_buffer(self) -> &'a mut [u8] {
+        Assembly::into_buffer(self)
+    }
+}
