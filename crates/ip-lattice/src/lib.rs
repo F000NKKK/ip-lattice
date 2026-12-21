@@ -333,6 +333,7 @@ pub mod reassembly {
         deadline: u64,
         first_next_header: Option<u8>,
         ecn: EcnSet,
+        raw_metadata_missing: bool,
         assembly: Assembly<'a, N>,
     }
 
@@ -357,6 +358,7 @@ pub mod reassembly {
                 deadline,
                 first_next_header: None,
                 ecn: EcnSet::default(),
+                raw_metadata_missing: false,
                 assembly: Assembly::new(buffer),
             }
         }
@@ -382,7 +384,9 @@ pub mod reassembly {
             }
             self.assembly
                 .insert(range, payload)
-                .map_err(TimedError::Insert)
+                .map_err(TimedError::Insert)?;
+            self.raw_metadata_missing = true;
+            Ok(())
         }
 
         /// Inserts a decoded fragment without manually pairing metadata and bytes.
@@ -417,9 +421,9 @@ pub mod reassembly {
         }
 
         /// Aggregated ECN from accepted decoded fragments, if consistent.
-        /// Raw range insertion does not supply ECN metadata.
+        /// Returns no ECN if any accepted fragment lacked decoded metadata.
         pub fn resolved_ecn(&self) -> Option<u8> {
-            if self.is_discarded() {
+            if self.is_discarded() || self.raw_metadata_missing {
                 return None;
             }
             self.ecn.resolve()
