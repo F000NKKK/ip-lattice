@@ -293,8 +293,8 @@ pub mod reassembly {
 
         #[test]
         fn timed_assembly_rejects_foreign_and_expired_fragments() {
-            let source = super::super::model::Ipv4Address::new([192, 0, 2, 1]);
-            let destination = super::super::model::Ipv4Address::new([192, 0, 2, 2]);
+            let source = super::super::model::Ipv4Address::new(192, 0, 2, 1);
+            let destination = super::super::model::Ipv4Address::new(192, 0, 2, 2);
             let key = DatagramKey::V4 {
                 source,
                 destination,
