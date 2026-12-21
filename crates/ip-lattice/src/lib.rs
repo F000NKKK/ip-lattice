@@ -707,6 +707,36 @@ pub mod reassembly {
         }
 
         #[test]
+        fn offset_zero_fragment_supplies_authoritative_protocol() {
+            let mut last = [0u8; 56];
+            last[0] = 0x60;
+            last[5] = 16;
+            last[6] = 44;
+            last[40] = 6;
+            last[43] = 8;
+            last[47] = 7;
+            let mut first = last;
+            first[40] = 17;
+            first[43] = 1;
+            let last = super::super::IpPacketRef::parse(&last).unwrap();
+            let first = super::super::IpPacketRef::parse(&first).unwrap();
+            let last = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+            let first = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+            let mut buffer = [0; 16];
+            let mut assembly = TimedAssembly::<2>::new(first.key(), 100, &mut buffer);
+            assembly.insert_fragment(1, last).unwrap();
+            assert_eq!(assembly.first_next_header(), None);
+            assembly.insert_fragment(2, first).unwrap();
+            assert_eq!(assembly.first_next_header(), Some(17));
+            assert_eq!(assembly.complete(2).unwrap().len(), 16);
+            assert_eq!(
+                assembly.insert_fragment(3, first),
+                Err(TimedError::Insert(InsertError::Overlap))
+            );
+            assert_eq!(assembly.first_next_header(), None);
+        }
+
+        #[test]
         fn atomic_ipv6_fragment_bypasses_reassembly() {
             let mut bytes = [0u8; 56];
             bytes[0] = 0x60;
