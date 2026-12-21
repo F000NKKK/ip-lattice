@@ -261,6 +261,73 @@ pub mod reassembly {
         }
     }
 
+    /// Fixed-capacity table of caller-buffer datagram assemblies.
+    ///
+    /// Each table belongs to one routing context. No buffers are allocated
+    /// internally; removal returns the original assembly to the caller.
+    pub struct ReassemblyTable<'a, const S: usize, const N: usize> {
+        slots: [Option<TimedAssembly<'a, N>>; S],
+    }
+
+    impl<'a, const S: usize, const N: usize> Default for ReassemblyTable<'a, S, N> {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
+        /// Creates an empty table.
+        pub fn new() -> Self {
+            Self {
+                slots: core::array::from_fn(|_| None),
+            }
+        }
+
+        /// Registers a datagram, returning it unchanged on duplicate or capacity failure.
+        pub fn register(
+            &mut self,
+            assembly: TimedAssembly<'a, N>,
+        ) -> Result<(), TimedAssembly<'a, N>> {
+            if self
+                .slots
+                .iter()
+                .flatten()
+                .any(|entry| entry.key == assembly.key)
+            {
+                return Err(assembly);
+            }
+            let Some(slot) = self.slots.iter_mut().find(|slot| slot.is_none()) else {
+                return Err(assembly);
+            };
+            *slot = Some(assembly);
+            Ok(())
+        }
+
+        /// Finds an assembly by its wire identity.
+        pub fn get_mut(&mut self, key: DatagramKey) -> Option<&mut TimedAssembly<'a, N>> {
+            self.slots
+                .iter_mut()
+                .flatten()
+                .find(|entry| entry.key == key)
+        }
+
+        /// Removes a matching assembly, returning ownership to the caller.
+        pub fn remove(&mut self, key: DatagramKey) -> Option<TimedAssembly<'a, N>> {
+            self.slots
+                .iter_mut()
+                .find(|slot| slot.as_ref().is_some_and(|entry| entry.key == key))?
+                .take()
+        }
+
+        /// Removes one expired assembly for caller-managed buffer reclamation.
+        pub fn take_expired(&mut self, now: u64) -> Option<TimedAssembly<'a, N>> {
+            self.slots
+                .iter_mut()
+                .find(|slot| slot.as_ref().is_some_and(|entry| entry.expired(now)))?
+                .take()
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
