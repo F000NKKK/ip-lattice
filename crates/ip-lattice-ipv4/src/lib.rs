@@ -319,6 +319,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn verified_icmp_checks_header_options_and_fragmentation() {
+        let address = Ipv4Address::new(192, 0, 2, 1);
+        for ihl in 5..=15 {
+            let header_len = usize::from(ihl) * 4;
+            let total = header_len + 9;
+            let mut bytes = [42; 80];
+            Ipv4PacketMut::encode(&mut bytes, total - 20, address, address, 1, 64)
+                .unwrap();
+            bytes[0] = 0x40 | ihl;
+            let mut packet = Ipv4PacketMut::parse(&mut bytes).unwrap();
+            packet.update_header_checksum();
+            assert!(icmp::encode_echo(packet.payload_mut(), false, 1, 2));
+            let view = packet.view();
+            assert_eq!(view.icmp_verified().unwrap().bytes().len(), 9);
+            assert_eq!(
+                view.icmp_verified().unwrap().bytes().as_ptr(),
+                bytes[header_len..].as_ptr()
+            );
+            bytes[8] ^= 1;
+            let view = Ipv4PacketRef::parse(&bytes).unwrap();
+            assert!(view.icmp().unwrap().verify_checksum());
+            assert!(view.icmp_verified().is_none());
+            bytes[8] ^= 1;
+            if ihl > 5 {
+                bytes[20] ^= 1;
+                assert!(
+                    Ipv4PacketRef::parse(&bytes)
+                        .unwrap()
+                        .icmp_verified()
+                        .is_none()
+                );
+                bytes[20] ^= 1;
+            }
+            for flags in [0x2000u16, 1, 0x2001] {
+                bytes[6..8].copy_from_slice(&flags.to_be_bytes());
+                let mut packet = Ipv4PacketMut::parse(&mut bytes).unwrap();
+                packet.update_header_checksum();
+                assert!(packet.view().verify_header_checksum());
+                assert!(packet.view().icmp_verified().is_none());
+            }
+            assert_eq!(&bytes[total..], &[42; 80][total..]);
+        }
+    }
+
+    #[test]
     fn encodes_fixed_header_without_touching_payload_or_padding() {
         let mut bytes = [42; 32];
         let source = Ipv4Address::new(192, 0, 2, 1);
