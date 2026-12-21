@@ -14,6 +14,14 @@ impl<'a> MessageRef<'a> {
         (bytes.len() >= 4).then_some(Self { bytes })
     }
 
+    /// Parses the common header and verifies the entire message checksum.
+    ///
+    /// Type-specific validation remains the responsibility of the accessors.
+    pub fn parse_verified(bytes: &'a [u8]) -> Option<Self> {
+        let message = Self::parse(bytes)?;
+        message.verify_checksum().then_some(message)
+    }
+
     /// Complete message in the original buffer.
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
@@ -254,6 +262,22 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verified_parse_rejects_corruption_without_copying() {
+        let mut bytes = [42; 33];
+        assert!(encode_echo(&mut bytes, false, 1, 2));
+        let message = MessageRef::parse_verified(&bytes).unwrap();
+        assert_eq!(message.bytes().as_ptr(), bytes.as_ptr());
+        for index in 0..bytes.len() {
+            bytes[index] ^= 1;
+            assert!(MessageRef::parse_verified(&bytes).is_none());
+            bytes[index] ^= 1;
+        }
+        for length in 0..4 {
+            assert!(MessageRef::parse_verified(&bytes[..length]).is_none());
+        }
+    }
 
     #[test]
     fn encode_extended_quote_roundtrip() {
