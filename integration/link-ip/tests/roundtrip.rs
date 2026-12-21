@@ -188,11 +188,14 @@ fn pooled_frame_roundtrip<'a, B: AsRef<[u8]> + AsMut<[u8]>>(
                 assert_eq!(inner.payload().as_ptr(), base.wrapping_add(start));
                 if version == 4 {
                     let ip = ipv4::Ipv4PacketRef::parse(inner.payload()).unwrap();
-                    assert!(ip.verify_header_checksum());
-                    assert!(ip.icmp().unwrap().verify_checksum());
+                    let message = ip.icmp_verified().unwrap();
+                    assert_eq!(message.bytes().as_ptr(), base.wrapping_add(start + 20));
+                    assert_eq!(message.echo().unwrap().2, &[0x5a; 100]);
                 } else {
                     let ip = ipv6::Ipv6PacketRef::parse(inner.payload()).unwrap();
-                    assert!(ip.icmp().unwrap().unwrap().verify_checksum(v6, v6));
+                    let message = ip.icmp_verified(v6, v6).unwrap().unwrap();
+                    assert_eq!(message.bytes().as_ptr(), base.wrapping_add(start + 40));
+                    assert_eq!(message.echo().unwrap().2, &[0x5a; 80]);
                 }
                 let (returned, range) = frame.into_owner().into_parts();
                 assert_eq!(range, 0..end);
