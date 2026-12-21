@@ -258,3 +258,28 @@ fn randomized_overlaps_are_transactionally_rejected() {
         assert_eq!(right, expected);
     }
 }
+
+#[test]
+fn duplicate_final_fragment_reports_overlap() {
+    use ip_lattice::reassembly::InsertError;
+
+    let mut left = [0; 16];
+    let mut right = [0; 16];
+    let mut list = Assembly::<2>::new(&mut left);
+    let mut bitmap = BitmapAssembly::new(&mut right);
+    let tail = FragmentRange::new(1, 3, false, 16).unwrap();
+    list.insert(tail, b"end").unwrap();
+    bitmap.insert(tail, b"end").unwrap();
+    assert!(matches!(
+        list.insert(tail, b"bad"),
+        Err(InsertError::Overlap)
+    ));
+    assert!(matches!(
+        bitmap.insert(tail, b"bad"),
+        Err(InsertError::Overlap)
+    ));
+    assert!(list.complete().is_none());
+    assert!(bitmap.complete().is_none());
+    assert_eq!(left, right);
+    assert_eq!(&left[8..11], b"end");
+}
