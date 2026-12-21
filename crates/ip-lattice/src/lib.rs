@@ -976,9 +976,7 @@ pub mod reassembly {
             assembly.insert_fragment(1, fragment).unwrap();
             assert_eq!(assembly.resolved_ecn(), Some(2));
             let last = FragmentRange::new(1, 8, false, 16).unwrap();
-            assembly
-                .insert(fragment.key(), 2, last, &[7; 8])
-                .unwrap();
+            assembly.insert(fragment.key(), 2, last, &[7; 8]).unwrap();
             assert!(assembly.complete(2).is_some());
             assert_eq!(assembly.resolved_ecn(), None);
             assert!(matches!(
