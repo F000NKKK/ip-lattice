@@ -805,8 +805,15 @@ pub mod reassembly {
             );
             assert!(entry.is_discarded());
             let reclaimed = table.take_discarded().unwrap();
-            assert_eq!(reclaimed.into_buffer()[..8], [1; 8]);
+            let buffer = reclaimed.into_buffer();
+            assert_eq!(buffer[..8], [1; 8]);
             assert!(table.get_mut(key).is_none());
+            let retry = TimedAssembly::new(key, 200, buffer);
+            let retry = table.register(retry).err().unwrap();
+            table.purge_discarded(99);
+            let retry = table.register(retry).err().unwrap();
+            table.purge_discarded(100);
+            assert!(table.register(retry).is_ok());
         }
 
         #[test]
