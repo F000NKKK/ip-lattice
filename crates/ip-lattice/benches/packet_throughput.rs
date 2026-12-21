@@ -535,6 +535,13 @@ fn decoded_ipv4_reassembly_throughput() {
     }
 }
 
+fn bitmap_word_mask(start: usize, end: usize, word: usize) -> u64 {
+    let base = word * 64;
+    let low = start.saturating_sub(base);
+    let high = (end - base).min(64);
+    (u64::MAX << low) & (u64::MAX >> (64 - high))
+}
+
 fn bitmap_reassembly_comparison() {
     use ip_lattice::reassembly::{Assembly, FragmentRange};
 
@@ -560,11 +567,13 @@ fn bitmap_reassembly_comparison() {
             for index in (0..count).rev() {
                 let range = black_box(ranges[index]).bytes();
                 let blocks = range.start / 8..range.end / 8;
-                for block in blocks.clone() {
-                    assert_eq!(occupied[block / 64] & (1u64 << (block % 64)), 0);
+                let words = blocks.start / 64..=(blocks.end - 1) / 64;
+                for word in words.clone() {
+                    let mask = bitmap_word_mask(blocks.start, blocks.end, word);
+                    assert_eq!(occupied[word] & mask, 0);
                 }
-                for block in blocks {
-                    occupied[block / 64] |= 1u64 << (block % 64);
+                for word in words {
+                    occupied[word] |= bitmap_word_mask(blocks.start, blocks.end, word);
                 }
                 received += range.len();
                 buffer[range].copy_from_slice(black_box(&source));
