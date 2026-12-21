@@ -54,6 +54,24 @@ pub enum UpperLayerError {
     V6(ipv6::ExtensionError),
 }
 
+impl core::fmt::Display for UpperLayerError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Fragmented => f.write_str("IPv4 reassembly is required"),
+            Self::V6(error) => write!(f, "IPv6 extension traversal failed: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for UpperLayerError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Fragmented => None,
+            Self::V6(error) => Some(error),
+        }
+    }
+}
+
 /// Borrowed upper-layer bytes and their IP protocol number.
 #[derive(Debug, Clone, Copy)]
 pub struct UpperLayerRef<'a> {
