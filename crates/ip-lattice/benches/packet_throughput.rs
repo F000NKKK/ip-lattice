@@ -458,7 +458,45 @@ fn reassembly_throughput() {
     }
 }
 
+fn decoded_reassembly_throughput() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{DatagramFragment, TimedAssembly};
+
+    let mut frames = [[0u8; 1072]; 32];
+    for count in [2usize, 4, 8, 16, 32] {
+        for (index, frame) in frames[..count].iter_mut().enumerate() {
+            frame[0] = 0x60;
+            frame[4..6].copy_from_slice(&1032u16.to_be_bytes());
+            frame[6] = 44;
+            frame[40] = 17;
+            let flags = ((index as u16) * 1024) | u16::from(index + 1 < count);
+            frame[42..44].copy_from_slice(&flags.to_be_bytes());
+            frame[48..].fill(index as u8);
+        }
+        let mut buffer = [0u8; 32768];
+        let mut header = [0u8; 40];
+        let first = IpPacketRef::parse(&frames[0]).unwrap();
+        let key = DatagramFragment::from_packet(&first, buffer.len())
+            .unwrap()
+            .unwrap()
+            .key();
+        measure(&format!("ipv6 reassembly {count}"), count * 1024, || {
+            let mut assembly = TimedAssembly::<32>::new(key, 100, black_box(&mut buffer));
+            for frame in frames[..count].iter().rev() {
+                let packet = IpPacketRef::parse(black_box(frame)).unwrap();
+                let fragment = DatagramFragment::from_packet(&packet, 32768)
+                    .unwrap()
+                    .unwrap();
+                assembly.insert_fragment(1, fragment).unwrap();
+            }
+            let packet = assembly.finalize(2, &first, &mut header).unwrap();
+            black_box((packet.header, packet.payload));
+        });
+    }
+}
+
 fn main() {
+    decoded_reassembly_throughput();
     reassembly_throughput();
     icmpv6_pseudo_header_comparison();
     icmp_extension_throughput();
