@@ -528,6 +528,65 @@ pub mod reassembly {
         }
     }
 
+    /// Borrowed reconstructed datagram in two disjoint storage segments.
+    pub struct ReassembledPacket<'a> {
+        /// Reconstructed IP header or IPv6 prefix.
+        pub header: &'a [u8],
+        /// Complete fragmentable payload.
+        pub payload: &'a [u8],
+    }
+
+    /// Failure to finalize a decoded datagram.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FinalizeError {
+        /// Assembly is incomplete, expired or discarded.
+        Incomplete,
+        /// First fragment identity or protocol does not match.
+        Identity,
+        /// Decoded ECN metadata is unavailable.
+        Ecn,
+        /// Header reconstruction failed.
+        Header(HeaderError),
+    }
+
+    impl<const N: usize> TimedAssembly<'_, N> {
+        /// Reconstructs a header alongside the existing assembled payload.
+        ///
+        /// The caller must retain the original accepted offset-zero fragment.
+        pub fn finalize<'b>(
+            &'b self,
+            now: u64,
+            first: &super::IpPacketRef<'_>,
+            output: &'b mut [u8],
+        ) -> Result<ReassembledPacket<'b>, FinalizeError> {
+            let payload = self.complete(now).ok_or(FinalizeError::Incomplete)?;
+            let fragment = DatagramFragment::from_packet(first, 65535)
+                .map_err(|_| FinalizeError::Identity)?
+                .ok_or(FinalizeError::Identity)?;
+            if fragment.key != self.key
+                || fragment.range.start != 0
+                || self.first_next_header() != Some(fragment.next_header)
+                || !payload.starts_with(fragment.payload)
+            {
+                return Err(FinalizeError::Identity);
+            }
+            let ecn = self.resolved_ecn().ok_or(FinalizeError::Ecn)?;
+            let len = match first {
+                super::IpPacketRef::V4(packet) => {
+                    restore_ipv4_header_with_ecn(packet, payload.len(), ecn, output)
+                }
+                super::IpPacketRef::V6(packet) => {
+                    restore_ipv6_header_with_ecn(packet, payload.len(), ecn, output)
+                }
+            }
+            .map_err(FinalizeError::Header)?;
+            Ok(ReassembledPacket {
+                header: &output[..len],
+                payload,
+            })
+        }
+    }
+
     /// Failure to reconstruct an IP header.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum HeaderError {
