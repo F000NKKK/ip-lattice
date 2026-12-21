@@ -70,9 +70,107 @@ pub mod reassembly {
         }
     }
 
+    /// Failure to insert a fragment into a bounded datagram.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum InsertError {
+        /// Fragment overlaps previously accepted bytes.
+        Overlap,
+        /// Fragment conflicts with the known final length.
+        FinalLength,
+        /// No free range slots remain.
+        Capacity,
+        /// Payload length or destination buffer does not match the range.
+        Buffer,
+    }
+
+    /// Caller-owned payload assembly with fixed-capacity range tracking.
+    ///
+    /// The caller must associate fragments with one datagram and manage expiry.
+    /// Any overlap must cause the caller to discard the datagram.
+    pub struct Assembly<'a, const N: usize> {
+        buffer: &'a mut [u8],
+        ranges: [Option<FragmentRange>; N],
+        final_len: Option<usize>,
+        received: usize,
+    }
+
+    impl<'a, const N: usize> Assembly<'a, N> {
+        /// Starts an empty assembly without clearing or allocating storage.
+        pub fn new(buffer: &'a mut [u8]) -> Self {
+            Self {
+                buffer,
+                ranges: [None; N],
+                final_len: None,
+                received: 0,
+            }
+        }
+
+        /// Copies one fragment into its final position after validating all bounds.
+        /// Errors leave the assembly and destination bytes unchanged.
+        pub fn insert(
+            &mut self,
+            range: FragmentRange,
+            payload: &[u8],
+        ) -> Result<(), InsertError> {
+            if range.end > self.buffer.len() || payload.len() != range.end - range.start {
+                return Err(InsertError::Buffer);
+            }
+            if self.final_len.is_some_and(|end| {
+                range.end > end || (!range.more && range.end != end)
+                    || (range.more && range.end >= end)
+            }) {
+                return Err(InsertError::FinalLength);
+            }
+            for existing in self.ranges.iter().flatten() {
+                if existing.overlaps(range) {
+                    return Err(InsertError::Overlap);
+                }
+                if !range.more && (existing.end > range.end
+                    || (existing.more && existing.end >= range.end))
+                {
+                    return Err(InsertError::FinalLength);
+                }
+            }
+            let slot = self.ranges.iter_mut().find(|slot| slot.is_none())
+                .ok_or(InsertError::Capacity)?;
+            self.buffer[range.bytes()].copy_from_slice(payload);
+            *slot = Some(range);
+            self.received += payload.len();
+            if !range.more {
+                self.final_len = Some(range.end);
+            }
+            Ok(())
+        }
+
+        /// Returns the complete payload only when every byte has arrived.
+        pub fn complete(&self) -> Option<&[u8]> {
+            let end = self.final_len?;
+            (self.received == end).then(|| &self.buffer[..end])
+        }
+
+        /// Releases the original caller-owned buffer.
+        pub fn into_buffer(self) -> &'a mut [u8] {
+            self.buffer
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn assembles_out_of_order_without_exposing_gaps() {
+            let mut buffer = [99; 24];
+            let mut assembly = Assembly::<2>::new(&mut buffer);
+            let last = FragmentRange::new(1, 3, false, 24).unwrap();
+            assembly.insert(last, &[2; 3]).unwrap();
+            assert!(assembly.complete().is_none());
+            assert_eq!(assembly.insert(last, &[3; 3]), Err(InsertError::Overlap));
+            let first = FragmentRange::new(0, 8, true, 24).unwrap();
+            assembly.insert(first, &[1; 8]).unwrap();
+            assert_eq!(assembly.complete().unwrap(), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2]);
+            assert_eq!(assembly.into_buffer()[11..], [99; 13]);
+        }
 
         #[test]
         fn validates_ranges_and_overlap() {
