@@ -337,7 +337,44 @@ fn icmp_extension_throughput() {
     }
 }
 
+fn icmpv6_pseudo_header_comparison() {
+    use model::checksum::checksum;
+
+    let source = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+    let destination = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+    let combined = |bytes: &[u8], source: model::Ipv6Address, destination: model::Ipv6Address| {
+        let mut header = [0; 40];
+        header[..16].copy_from_slice(&std::net::Ipv6Addr::from(source).octets());
+        header[16..32].copy_from_slice(&std::net::Ipv6Addr::from(destination).octets());
+        header[32..36].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
+        header[39] = 58;
+        checksum(bytes, model::checksum::sum_words(&header, 0))
+    };
+    for size in [8, 24, 64, 1514, 9014] {
+        let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
+        assert_eq!(
+            ipv6::icmp::message_checksum(&bytes, source, destination),
+            Some(combined(&bytes, source, destination))
+        );
+        measure("icmpv6 pseudo current", size, || {
+            black_box(ipv6::icmp::message_checksum(
+                black_box(&bytes),
+                black_box(source),
+                black_box(destination),
+            ));
+        });
+        measure("icmpv6 pseudo combined", size, || {
+            black_box(combined(
+                black_box(&bytes),
+                black_box(source),
+                black_box(destination),
+            ));
+        });
+    }
+}
+
 fn main() {
+    icmpv6_pseudo_header_comparison();
     icmp_extension_throughput();
     ndp_throughput();
     ipv6_upper_layer_throughput();
