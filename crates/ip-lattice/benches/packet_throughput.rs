@@ -553,14 +553,18 @@ fn bitmap_reassembly_comparison() {
         measure(&format!("range list {count}"), size, || {
             let mut assembly = Assembly::<32>::new(black_box(&mut buffer));
             for index in (0..count).rev() {
-                assembly.insert(black_box(ranges[index]), black_box(&source)).unwrap();
+                assembly
+                    .insert(black_box(ranges[index]), black_box(&source))
+                    .unwrap();
             }
             black_box(assembly.complete().unwrap());
         });
         measure(&format!("bitmap prototype {count}"), size, || {
             let mut assembly = BitmapAssembly::new(black_box(&mut buffer));
             for index in (0..count).rev() {
-                assembly.insert(black_box(ranges[index]), black_box(&source)).unwrap();
+                assembly
+                    .insert(black_box(ranges[index]), black_box(&source))
+                    .unwrap();
             }
             black_box(assembly.complete().unwrap());
         });
@@ -570,7 +574,10 @@ fn bitmap_reassembly_comparison() {
 fn fragmented_metadata_comparison() {
     use std::mem::size_of;
 
-    println!("bitmap metadata: {} bytes", size_of::<BitmapAssembly<'static>>());
+    println!(
+        "bitmap metadata: {} bytes",
+        size_of::<BitmapAssembly<'static>>()
+    );
     fn compare<const N: usize>() {
         use ip_lattice::reassembly::{Assembly, FragmentRange};
         let size = N * 8;
@@ -578,18 +585,25 @@ fn fragmented_metadata_comparison() {
         let ranges: Vec<_> = (0..N)
             .map(|index| FragmentRange::new(index as u16, 8, index + 1 < N, size).unwrap())
             .collect();
-        println!("range list capacity {N}: {} bytes", std::mem::size_of::<Assembly<'static, N>>());
+        println!(
+            "range list capacity {N}: {} bytes",
+            std::mem::size_of::<Assembly<'static, N>>()
+        );
         measure(&format!("tiny range list {N}"), size, || {
             let mut assembly = Assembly::<N>::new(black_box(&mut buffer));
             for &range in ranges.iter().rev() {
-                assembly.insert(black_box(range), black_box(&[42; 8])).unwrap();
+                assembly
+                    .insert(black_box(range), black_box(&[42; 8]))
+                    .unwrap();
             }
             black_box(assembly.complete().unwrap());
         });
         measure(&format!("tiny bitmap {N}"), size, || {
             let mut assembly = BitmapAssembly::new(black_box(&mut buffer));
             for &range in ranges.iter().rev() {
-                assembly.insert(black_box(range), black_box(&[42; 8])).unwrap();
+                assembly
+                    .insert(black_box(range), black_box(&[42; 8]))
+                    .unwrap();
             }
             black_box(assembly.complete().unwrap());
         });
