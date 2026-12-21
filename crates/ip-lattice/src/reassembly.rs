@@ -263,7 +263,14 @@ impl core::fmt::Display for FragmentError {
     }
 }
 
-impl core::error::Error for FragmentError {}
+impl core::error::Error for FragmentError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Extension(error) => Some(error),
+            Self::Range(error) => Some(error),
+        }
+    }
+}
 
 impl<'a> DatagramFragment<'a> {
     /// Wire identity of the decoded fragment.
@@ -386,7 +393,14 @@ impl core::fmt::Display for TimedError {
     }
 }
 
-impl core::error::Error for TimedError {}
+impl core::error::Error for TimedError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Insert(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl<'a, const N: usize> TimedAssembly<'a, N> {
     /// Creates an assembly with an absolute, non-refreshing deadline.
@@ -627,7 +641,14 @@ impl core::fmt::Display for FinalizeError {
     }
 }
 
-impl core::error::Error for FinalizeError {}
+impl core::error::Error for FinalizeError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Header(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl<const N: usize> TimedAssembly<'_, N> {
     /// Reconstructs a header alongside the existing assembled payload.
@@ -697,7 +718,14 @@ impl core::fmt::Display for HeaderError {
     }
 }
 
-impl core::error::Error for HeaderError {}
+impl core::error::Error for HeaderError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Extension(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Reconstructs the IPv4 header separately from the assembled payload.
 ///
