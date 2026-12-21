@@ -438,12 +438,15 @@ fn reassembly_throughput() {
     let mut buffer = [0u8; 32768];
     for count in [2usize, 4, 8, 16, 32] {
         let size = count * source.len();
-        for reverse in [false, true] {
-            let order = if reverse { "reverse" } else { "forward" };
+        for order in ["forward", "reverse", "interleaved"] {
             measure(&format!("reassembly {count} {order}"), size, || {
                 let mut assembly = Assembly::<32>::new(black_box(&mut buffer));
                 for index in 0..count {
-                    let index = if reverse { count - 1 - index } else { index };
+                    let index = match order {
+                        "reverse" => count - 1 - index,
+                        "interleaved" => (index % 2) * (count / 2) + index / 2,
+                        _ => index,
+                    };
                     let range =
                         FragmentRange::new((index * 128) as u16, 1024, index + 1 < count, size)
                             .unwrap();
