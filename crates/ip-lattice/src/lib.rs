@@ -463,6 +463,7 @@ pub mod reassembly {
     /// internally; removal returns the original assembly to the caller.
     pub struct ReassemblyTable<'a, const S: usize, const N: usize> {
         slots: [Option<TimedAssembly<'a, N>>; S],
+        discarded: [Option<(DatagramKey, u64)>; S],
     }
 
     impl<'a, const S: usize, const N: usize> Default for ReassemblyTable<'a, S, N> {
@@ -476,6 +477,7 @@ pub mod reassembly {
         pub fn new() -> Self {
             Self {
                 slots: core::array::from_fn(|_| None),
+                discarded: [None; S],
             }
         }
 
@@ -484,11 +486,8 @@ pub mod reassembly {
             &mut self,
             assembly: TimedAssembly<'a, N>,
         ) -> Result<(), TimedAssembly<'a, N>> {
-            if self
-                .slots
-                .iter()
-                .flatten()
-                .any(|entry| entry.key == assembly.key)
+            if self.discarded.iter().flatten().any(|(key, _)| *key == assembly.key)
+                || self.slots.iter().flatten().any(|entry| entry.key == assembly.key)
             {
                 return Err(assembly);
             }
@@ -508,6 +507,7 @@ pub mod reassembly {
         }
 
         /// Removes a matching assembly, returning ownership to the caller.
+        /// Use take_discarded for invalidated entries to preserve their tombstones.
         pub fn remove(&mut self, key: DatagramKey) -> Option<TimedAssembly<'a, N>> {
             self.slots
                 .iter_mut()
@@ -515,12 +515,26 @@ pub mod reassembly {
                 .take()
         }
 
-        /// Removes one invalidated assembly for caller-managed buffer reclamation.
+        /// Reclaims a discarded buffer while retaining its identity until expiry.
+        /// If all tombstone slots are occupied, the assembly remains registered.
         pub fn take_discarded(&mut self) -> Option<TimedAssembly<'a, N>> {
-            self.slots
+            let tombstone = self.discarded.iter_mut().find(|slot| slot.is_none())?;
+            let entry = self
+                .slots
                 .iter_mut()
                 .find(|slot| slot.as_ref().is_some_and(|entry| entry.is_discarded()))?
-                .take()
+                .take()?;
+            *tombstone = Some((entry.key, entry.deadline));
+            Some(entry)
+        }
+
+        /// Releases expired discarded identities using the caller's monotonic clock.
+        pub fn purge_discarded(&mut self, now: u64) {
+            for slot in &mut self.discarded {
+                if slot.is_some_and(|(_, deadline)| now >= deadline) {
+                    *slot = None;
+                }
+            }
         }
 
         /// Removes one expired assembly for caller-managed buffer reclamation.
