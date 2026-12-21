@@ -77,6 +77,17 @@ class ReleaseTests(unittest.TestCase):
         self.assertIsNone(release.retry_after_delay("invalid", now))
         self.assertIsNone(release.retry_after_delay(None, now))
 
+    def test_initial_archive_response_respects_retry_after(self):
+        with (
+            patch.object(release, "urlopen", return_value=io.BytesIO(b"archive")),
+            patch.object(release.time, "sleep") as sleep,
+        ):
+            self.assertEqual(
+                release.wait_for_archive(None, "ip-lattice", "0.1.0", {"Retry-After": "75"}),
+                b"archive",
+            )
+            sleep.assert_called_once_with(75)
+
     def test_archive_respects_retry_after(self):
         error = HTTPError("https://example.invalid", 429, "limited", {"Retry-After": "42"}, None)
         with (

@@ -166,7 +166,7 @@ def published_from(name, version):
             raise
         if not any(json.loads(row)["vers"] == version for row in rows):
             return None
-        data = wait_for_archive(request, name, version)
+        data = wait_for_archive(request, name, version, exc.headers)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         vcs = f"{name}-{version}/.cargo_vcs_info.json"
         with archive.extractfile(vcs) as entry:
@@ -176,10 +176,14 @@ def published_from(name, version):
     return info["sha1"]
 
 
-def wait_for_archive(request, name, version):
+def wait_for_archive(request, name, version, headers=None):
     """Retry only archives whose version is already confirmed in the index."""
-    delay = 5
+    delay = retry_after_delay(headers.get("Retry-After") if headers else None)
+    if delay is None:
+        delay = 5
     for attempt in range(6):
+        if delay > 3600:
+            raise RuntimeError("Retry-After exceeds one-hour retry budget")
         time.sleep(delay)
         try:
             with urlopen(request, timeout=30) as response:
