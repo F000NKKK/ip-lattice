@@ -147,6 +147,15 @@ impl<'a> Ipv4PacketRef<'a> {
         icmp::MessageRef::parse(self.payload())
     }
 
+    /// Borrows ICMPv4 after verifying both the IPv4 header and ICMP checksum.
+    ///
+    /// Non-ICMP packets, fragments and invalid checksums return None.
+    /// Type-specific ICMP validation is separate.
+    pub fn icmp_verified(&self) -> Option<icmp::MessageRef<'a>> {
+        let message = self.icmp()?;
+        (self.verify_header_checksum() && message.verify_checksum()).then_some(message)
+    }
+
     /// IP protocol number.
     #[inline]
     pub fn protocol(&self) -> u8 {
