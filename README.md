@@ -85,6 +85,28 @@ The example uses documentation-only IPv4 addresses and does not send anything.
 without copying. No OS-specific code runs on Linux, macOS or Windows: the
 facade's `linux`, `macos` and `windows` features are empty SDK selectors.
 
+## Buffer ownership and verification
+
+The Link/IP integration tests exercise Mem Materia 0.5.0 owned and borrowed
+pool leases with Link Lattice 0.2.0, VLAN/QinQ, IPv4/IPv6 and ICMP. They
+check storage identity, padding, checksum rejection and allocation counts.
+These guarantees apply to the tested paths, not arbitrary application code.
+
+Use `icmp_verified()` on IPv4 and `icmp_verified(source, destination)` on
+IPv6 for checksum-verified ICMP views. IPv6 requires effective pseudo-header
+addresses; structural parsing alone is not checksum verification.
+
+Reproduce the integration tests and software-only throughput measurements:
+
+```sh
+cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
+cargo bench -p ip-lattice --bench packet_throughput
+cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline
+```
+
+Throughput is measured in memory, not on a physical network interface.
+Compare algorithms within the same runner and benchmark configuration.
+
 ## Development
 
 ```sh
