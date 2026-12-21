@@ -26,6 +26,16 @@ pub fn check_packets(input: &[u8]) {
                         packet.more_fragments() || packet.fragment_offset() != 0
                     );
                     assert_eq!(packet.protocol(), input[9]);
+                    let expected = packet.icmp().filter(|message| {
+                        packet.verify_header_checksum() && message.verify_checksum()
+                    });
+                    assert_eq!(
+                        packet.icmp_verified().map(|message| message.bytes()),
+                        expected.map(|message| message.bytes())
+                    );
+                    if let Some(message) = packet.icmp_verified() {
+                        assert_tail(bytes, message.bytes());
+                    }
                     (packet.source().into(), packet.destination().into())
                 }
                 IpPacketRef::V6(packet) => {
@@ -42,7 +52,20 @@ pub fn check_packets(input: &[u8]) {
                             assert_tail(payload, upper.payload());
                         }
                     }
-                    (packet.source().into(), packet.destination().into())
+                    let source = packet.source();
+                    let destination = packet.destination();
+                    let expected = packet.icmp().map(|message| {
+                        message.filter(|message| message.verify_checksum(source, destination))
+                    });
+                    let verified = packet.icmp_verified(source, destination);
+                    assert_eq!(
+                        verified.map(|message| message.map(|message| message.bytes())),
+                        expected.map(|message| message.map(|message| message.bytes()))
+                    );
+                    if let Ok(Some(message)) = verified {
+                        assert_tail(bytes, message.bytes());
+                    }
+                    (source.into(), destination.into())
                 }
             };
             assert_eq!(addresses, (borrowed.source(), borrowed.destination()));
