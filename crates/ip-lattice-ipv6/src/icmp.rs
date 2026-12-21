@@ -32,6 +32,21 @@ impl<'a> MessageRef<'a> {
         (bytes.len() >= 4).then_some(Self { bytes })
     }
 
+    /// Parses the common header and verifies the checksum with effective
+    /// source and final destination addresses from the IPv6 pseudo-header.
+    ///
+    /// Type-specific validation remains the responsibility of the accessors.
+    pub fn parse_verified(
+        bytes: &'a [u8],
+        source: Ipv6Address,
+        destination: Ipv6Address,
+    ) -> Option<Self> {
+        let message = Self::parse(bytes)?;
+        message
+            .verify_checksum(source, destination)
+            .then_some(message)
+    }
+
     /// Original message bytes.
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
@@ -308,6 +323,26 @@ impl<'a> MessageMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verified_parse_checks_message_and_pseudo_header() {
+        let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+        let mut bytes = [42; 33];
+        assert!(encode_echo(&mut bytes, false, 1, 2, source, destination));
+        let message = MessageRef::parse_verified(&bytes, source, destination).unwrap();
+        assert_eq!(message.bytes().as_ptr(), bytes.as_ptr());
+        assert!(MessageRef::parse_verified(&bytes, destination, destination).is_none());
+        assert!(MessageRef::parse_verified(&bytes, source, source).is_none());
+        for index in 0..bytes.len() {
+            bytes[index] ^= 1;
+            assert!(MessageRef::parse_verified(&bytes, source, destination).is_none());
+            bytes[index] ^= 1;
+        }
+        for length in 0..4 {
+            assert!(MessageRef::parse_verified(&bytes[..length], source, destination).is_none());
+        }
+    }
 
     #[test]
     fn encode_extended_quote_roundtrip() {
