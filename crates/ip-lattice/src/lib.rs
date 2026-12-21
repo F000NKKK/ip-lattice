@@ -474,8 +474,8 @@ pub mod reassembly {
         output[7] = 0;
         output[10..12].fill(0);
         let mut sum = 0u32;
-        for word in output.chunks_exact(2) {
-            sum += u32::from(u16::from_be_bytes([word[0], word[1]]));
+        for &word in output.as_chunks::<2>().0 {
+            sum += u32::from(u16::from_be_bytes(word));
         }
         while sum >> 16 != 0 {
             sum = (sum & 0xffff) + (sum >> 16);
