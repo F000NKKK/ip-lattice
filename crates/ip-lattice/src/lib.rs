@@ -421,6 +421,52 @@ pub mod reassembly {
         }
     }
 
+    /// Failure to reconstruct an IPv4 header.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum HeaderError {
+        /// The supplied packet is not the first fragment.
+        NotFirst,
+        /// The reconstructed packet exceeds the IPv4 length limit.
+        TooLarge,
+        /// Destination header storage is insufficient.
+        Buffer,
+    }
+
+    /// Reconstructs the IPv4 header separately from the assembled payload.
+    ///
+    /// The caller must supply the first fragment of the completed datagram.
+    /// Keeping header and payload separate avoids another payload copy.
+    pub fn restore_ipv4_header(
+        first: &super::ipv4::Ipv4PacketRef<'_>,
+        payload_len: usize,
+        output: &mut [u8],
+    ) -> Result<usize, HeaderError> {
+        if first.fragment_offset() != 0 || !first.more_fragments() {
+            return Err(HeaderError::NotFirst);
+        }
+        let header = first.header();
+        let total = header
+            .len()
+            .checked_add(payload_len)
+            .and_then(|len| u16::try_from(len).ok())
+            .ok_or(HeaderError::TooLarge)?;
+        let output = output.get_mut(..header.len()).ok_or(HeaderError::Buffer)?;
+        output.copy_from_slice(header);
+        output[2..4].copy_from_slice(&total.to_be_bytes());
+        output[6] &= 0x40;
+        output[7] = 0;
+        output[10..12].fill(0);
+        let mut sum = 0u32;
+        for word in output.chunks_exact(2) {
+            sum += u32::from(u16::from_be_bytes([word[0], word[1]]));
+        }
+        while sum >> 16 != 0 {
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        output[10..12].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+        Ok(output.len())
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
