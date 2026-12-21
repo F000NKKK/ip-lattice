@@ -70,6 +70,22 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(release.wait_for_archive(None, "ip-lattice", "0.1.0"), b"archive")
             self.assertEqual(sleep.call_count, 2)
 
+    def test_retry_after_header_formats(self):
+        now = datetime(2026, 12, 18, 12, 55, 35, tzinfo=timezone.utc)
+        self.assertEqual(release.retry_after_delay("120", now), 120)
+        self.assertEqual(release.retry_after_delay("Fri, 18 Dec 2026 12:56:35 GMT", now), 61)
+        self.assertIsNone(release.retry_after_delay("invalid", now))
+        self.assertIsNone(release.retry_after_delay(None, now))
+
+    def test_archive_respects_retry_after(self):
+        error = HTTPError("https://example.invalid", 429, "limited", {"Retry-After": "42"}, None)
+        with (
+            patch.object(release, "urlopen", side_effect=[error, io.BytesIO(b"archive")]),
+            patch.object(release.time, "sleep") as sleep,
+        ):
+            self.assertEqual(release.wait_for_archive(None, "ip-lattice", "0.1.0"), b"archive")
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [5, 42])
+
     def test_indexed_archive_does_not_retry_other_http_errors(self):
         error = HTTPError("https://example.invalid", 500, "error", None, None)
         with (

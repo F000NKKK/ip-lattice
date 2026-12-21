@@ -178,16 +178,39 @@ def published_from(name, version):
 
 def wait_for_archive(request, name, version):
     """Retry only archives whose version is already confirmed in the index."""
+    delay = 5
     for attempt in range(6):
-        time.sleep(min(5 * 2 ** attempt, 60))
+        time.sleep(delay)
         try:
             with urlopen(request, timeout=30) as response:
                 return response.read()
         except HTTPError as exc:
-            if exc.code not in (403, 404) or attempt == 5:
+            if exc.code not in (403, 404, 429, 503) or attempt == 5:
                 raise RuntimeError(
                     f"{name} {version}: indexed archive unavailable"
                 ) from exc
+            delay = retry_after_delay(exc.headers.get("Retry-After") if exc.headers else None)
+            if delay is None:
+                delay = min(5 * 2 ** (attempt + 1), 60)
+            if delay > 3600:
+                raise RuntimeError("Retry-After exceeds one-hour retry budget") from exc
+
+
+def retry_after_delay(value, now=None):
+    """Parse HTTP Retry-After delta-seconds or HTTP-date."""
+    if not value:
+        return None
+    value = value.strip()
+    if re.fullmatch(r"[0-9]+", value):
+        return max(1, int(value))
+    try:
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is None:
+            return None
+        now = now or datetime.now(timezone.utc)
+        return max(1, int((deadline - now).total_seconds()) + 1)
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def retry_delay(message, attempt, now=None):
