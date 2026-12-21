@@ -302,6 +302,7 @@ pub mod reassembly {
     pub struct TimedAssembly<'a, const N: usize> {
         key: DatagramKey,
         deadline: u64,
+        first_next_header: Option<u8>,
         assembly: Assembly<'a, N>,
     }
 
@@ -322,6 +323,7 @@ pub mod reassembly {
             Self {
                 key,
                 deadline,
+                first_next_header: None,
                 assembly: Assembly::new(buffer),
             }
         }
@@ -356,7 +358,20 @@ pub mod reassembly {
             now: u64,
             fragment: DatagramFragment<'_>,
         ) -> Result<(), TimedError> {
-            self.insert(fragment.key, now, fragment.range, fragment.payload)
+            self.insert(fragment.key, now, fragment.range, fragment.payload)?;
+            if fragment.range.start == 0 {
+                self.first_next_header = Some(fragment.next_header);
+            }
+            Ok(())
+        }
+
+        /// Protocol from the accepted offset-zero decoded fragment.
+        /// Raw range insertion does not supply this metadata.
+        pub fn first_next_header(&self) -> Option<u8> {
+            if self.is_discarded() {
+                return None;
+            }
+            self.first_next_header
         }
 
         /// Returns a complete payload only before expiry.
