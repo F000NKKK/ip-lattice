@@ -407,6 +407,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fragment_and_upper_layer_agree_on_extension_errors() {
+        for (next, len, error) in [
+            (60, 1, ExtensionError::Truncated),
+            (44, 7, ExtensionError::Truncated),
+            (60, 8, ExtensionError::MisplacedHopByHop),
+        ] {
+            let mut bytes = [0u8; 56];
+            bytes[0] = 0x60;
+            bytes[5] = len;
+            bytes[6] = next;
+            let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+            assert_eq!(packet.fragment().unwrap_err(), error);
+            assert_eq!(packet.upper_layer().unwrap_err(), error);
+        }
+    }
+
+    #[test]
     fn fragment_metadata_borrows_declared_payload() {
         let mut bytes = [0u8; 68];
         bytes[0] = 0x60;
