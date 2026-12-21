@@ -292,6 +292,41 @@ pub mod reassembly {
         }
 
         #[test]
+        fn timed_assembly_rejects_foreign_and_expired_fragments() {
+            let source = super::super::model::Ipv4Address::new([192, 0, 2, 1]);
+            let destination = super::super::model::Ipv4Address::new([192, 0, 2, 2]);
+            let key = DatagramKey::V4 {
+                source,
+                destination,
+                protocol: 17,
+                identification: 1,
+            };
+            let foreign = DatagramKey::V4 {
+                source,
+                destination,
+                protocol: 17,
+                identification: 2,
+            };
+            let mut buffer = [99; 16];
+            let mut assembly = TimedAssembly::<2>::new(key, 10, &mut buffer);
+            let first = FragmentRange::new(0, 8, true, 16).unwrap();
+            let last = FragmentRange::new(1, 3, false, 16).unwrap();
+            assert_eq!(
+                assembly.insert(foreign, 1, first, &[3; 8]),
+                Err(TimedError::Identity)
+            );
+            assembly.insert(key, 2, first, &[1; 8]).unwrap();
+            assembly.insert(key, 9, last, &[2; 3]).unwrap();
+            assert_eq!(assembly.complete(9).unwrap().len(), 11);
+            assert!(assembly.complete(10).is_none());
+            assert_eq!(
+                assembly.insert(key, 10, last, &[3; 3]),
+                Err(TimedError::Expired)
+            );
+            assert_eq!(assembly.into_buffer()[11..], [99; 5]);
+        }
+
+        #[test]
         fn validates_ranges_and_overlap() {
             let first = FragmentRange::new(0, 16, true, 64).unwrap();
             let last = FragmentRange::new(2, 3, false, 64).unwrap();
