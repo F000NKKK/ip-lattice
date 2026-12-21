@@ -42,6 +42,34 @@ impl std::error::Error for PacketError {
     }
 }
 
+/// Failure to locate an unfragmented upper-layer payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpperLayerError {
+    /// IPv4 reassembly is required.
+    Fragmented,
+    /// IPv6 extension traversal failed.
+    V6(ipv6::ExtensionError),
+}
+
+/// Borrowed upper-layer bytes and their IP protocol number.
+#[derive(Debug, Clone, Copy)]
+pub struct UpperLayerRef<'a> {
+    protocol: u8,
+    payload: &'a [u8],
+}
+
+impl<'a> UpperLayerRef<'a> {
+    /// IP protocol number.
+    pub fn protocol(&self) -> u8 {
+        self.protocol
+    }
+
+    /// Original upper-layer bytes, excluding IP headers and link padding.
+    pub fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+}
+
 /// A structurally validated IP packet borrowing its original buffer.
 ///
 /// Dispatches to the family-specific parser without allocating, copying
@@ -97,6 +125,31 @@ impl<'a> IpPacketRef<'a> {
         match self {
             Self::V4(packet) => packet.payload(),
             Self::V6(packet) => packet.payload(),
+        }
+    }
+
+    /// Locates upper-layer bytes without copying or reassembling fragments.
+    ///
+    /// This is structural validation only, not checksum or transport validation.
+    /// IPv6 extension handling follows the family-specific decoder.
+    pub fn upper_layer(&self) -> Result<UpperLayerRef<'a>, UpperLayerError> {
+        match self {
+            Self::V4(packet) => {
+                if packet.is_fragmented() {
+                    return Err(UpperLayerError::Fragmented);
+                }
+                Ok(UpperLayerRef {
+                    protocol: packet.protocol(),
+                    payload: packet.payload(),
+                })
+            }
+            Self::V6(packet) => {
+                let upper = packet.upper_layer().map_err(UpperLayerError::V6)?;
+                Ok(UpperLayerRef {
+                    protocol: upper.protocol(),
+                    payload: upper.payload(),
+                })
+            }
         }
     }
 
@@ -226,6 +279,38 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> IpPacket<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upper_layer_preserves_storage_and_rejects_fragments() {
+        let mut v4 = [0u8; 32];
+        v4[0] = 0x45;
+        v4[3] = 28;
+        v4[9] = 17;
+        let upper = IpPacketRef::parse(&v4).unwrap().upper_layer().unwrap();
+        assert_eq!(upper.protocol(), 17);
+        assert_eq!(upper.payload().len(), 8);
+        assert_eq!(upper.payload().as_ptr(), v4[20..].as_ptr());
+        v4[6] = 0x20;
+        assert!(matches!(
+            IpPacketRef::parse(&v4).unwrap().upper_layer(),
+            Err(UpperLayerError::Fragmented)
+        ));
+
+        let mut v6 = [0u8; 60];
+        v6[0] = 0x60;
+        v6[5] = 16;
+        v6[6] = 0;
+        v6[40] = 17;
+        let upper = IpPacketRef::parse(&v6).unwrap().upper_layer().unwrap();
+        assert_eq!(upper.protocol(), 17);
+        assert_eq!(upper.payload().len(), 8);
+        assert_eq!(upper.payload().as_ptr(), v6[48..].as_ptr());
+        v6[6] = 44;
+        assert!(matches!(
+            IpPacketRef::parse(&v6).unwrap().upper_layer(),
+            Err(UpperLayerError::V6(ipv6::ExtensionError::Fragmented))
+        ));
+    }
 
     #[test]
     fn mutable_owner_dispatch_preserves_storage_and_padding() {
