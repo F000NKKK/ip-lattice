@@ -349,6 +349,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn verified_icmp_preserves_extension_errors_and_effective_addresses() {
+        let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 2]);
+        let final_destination = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 3]);
+        let mut bytes = [0; 80];
+        Ipv6PacketMut::encode(&mut bytes, 33, source, destination, 0, 64).unwrap();
+        bytes[40] = 43;
+        bytes[48] = 60;
+        bytes[56] = 58;
+        assert!(icmp::encode_echo(
+            &mut bytes[64..73],
+            false,
+            1,
+            2,
+            source,
+            final_destination,
+        ));
+        bytes[73..].fill(42);
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        let message = packet
+            .icmp_verified(source, final_destination)
+            .unwrap()
+            .unwrap();
+        assert_eq!(message.bytes().as_ptr(), bytes[64..].as_ptr());
+        assert_eq!(message.bytes().len(), 9);
+        assert!(packet.icmp_verified(source, destination).unwrap().is_none());
+
+        for (next, length, error) in [
+            (60, 4, ExtensionError::Truncated),
+            (0, 0, ExtensionError::MisplacedHopByHop),
+            (44, 0, ExtensionError::Fragmented),
+        ] {
+            bytes[40] = next;
+            bytes[49] = length;
+            let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+            assert!(matches!(
+                packet.icmp_verified(source, final_destination),
+                Err(actual) if actual == error
+            ));
+        }
+        // An atomic fragment (offset zero, M=0) is also rejected.
+        bytes[48..56].fill(0);
+        bytes[48] = 58;
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        assert!(matches!(
+            packet.icmp_verified(source, final_destination),
+            Err(ExtensionError::Fragmented)
+        ));
+        assert_eq!(&bytes[73..], &[42; 7]);
+    }
+
+    #[test]
     fn encodes_base_header_without_touching_payload_or_padding() {
         let mut bytes = [42; 48];
         let source = Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
