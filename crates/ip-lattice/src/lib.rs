@@ -430,10 +430,7 @@ pub mod reassembly {
         pub fn take_discarded(&mut self) -> Option<TimedAssembly<'a, N>> {
             self.slots
                 .iter_mut()
-                .find(|slot| {
-                    slot.as_ref()
-                        .is_some_and(|entry| entry.is_discarded())
-                })?
+                .find(|slot| slot.as_ref().is_some_and(|entry| entry.is_discarded()))?
                 .take()
         }
 
@@ -693,7 +690,11 @@ pub mod reassembly {
             bytes[40] = 17;
             bytes[47] = 7;
             let packet = super::super::IpPacketRef::parse(&bytes).unwrap();
-            assert!(DatagramFragment::from_packet(&packet, 64).unwrap().is_none());
+            assert!(
+                DatagramFragment::from_packet(&packet, 64)
+                    .unwrap()
+                    .is_none()
+            );
         }
 
         #[test]
