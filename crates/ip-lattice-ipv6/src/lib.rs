@@ -116,6 +116,20 @@ impl<'a> Ipv6PacketRef<'a> {
         })
     }
 
+    /// Borrows ICMPv6 after verifying its checksum with effective addresses.
+    ///
+    /// Extension traversal errors are preserved. Non-ICMP packets and
+    /// invalid checksums return None. Type-specific validation is separate.
+    pub fn icmp_verified(
+        &self,
+        source: Ipv6Address,
+        destination: Ipv6Address,
+    ) -> Result<Option<icmp::MessageRef<'a>>, ExtensionError> {
+        Ok(self
+            .icmp()?
+            .filter(|message| message.verify_checksum(source, destination)))
+    }
+
     /// Exact packet without trailing padding.
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
