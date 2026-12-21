@@ -350,12 +350,36 @@ fn icmpv6_pseudo_header_comparison() {
         header[39] = 58;
         checksum(bytes, model::checksum::sum_words(&header, 0))
     };
-    for size in [8, 24, 64, 1514, 9014] {
+    let direct = |bytes: &[u8], source: model::Ipv6Address, destination: model::Ipv6Address| {
+        let length = bytes.len() as u32;
+        let sum = source
+            .segments()
+            .into_iter()
+            .chain(destination.segments())
+            .map(u64::from)
+            .sum::<u64>()
+            + u64::from(length >> 16)
+            + u64::from(length & 0xffff)
+            + 58;
+        checksum(bytes, sum)
+    };
+    for size in [8, 9, 24, 64, 1514, 9014] {
         let bytes: Vec<u8> = (0..size).map(|i| (i * 37 + 11) as u8).collect();
         assert_eq!(
             ipv6::icmp::message_checksum(&bytes, source, destination),
             Some(combined(&bytes, source, destination))
         );
+        assert_eq!(
+            ipv6::icmp::message_checksum(&bytes, source, destination),
+            Some(direct(&bytes, source, destination))
+        );
+        measure("icmpv6 pseudo direct", size, || {
+            black_box(direct(
+                black_box(&bytes),
+                black_box(source),
+                black_box(destination),
+            ));
+        });
         measure("icmpv6 pseudo current", size, || {
             black_box(ipv6::icmp::message_checksum(
                 black_box(&bytes),
