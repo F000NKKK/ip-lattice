@@ -359,6 +359,49 @@ pub mod reassembly {
         }
 
         #[test]
+        fn table_preserves_buffers_on_rejection_and_expiry() {
+            let source = super::super::model::Ipv4Address::new(192, 0, 2, 1);
+            let destination = super::super::model::Ipv4Address::new(192, 0, 2, 2);
+            let key = |identification| DatagramKey::V4 {
+                source,
+                destination,
+                protocol: 17,
+                identification,
+            };
+            let mut first = [0; 16];
+            let mut second = [0; 16];
+            let first_ptr = first.as_ptr();
+            let second_ptr = second.as_ptr();
+            let mut table = ReassemblyTable::<1, 2>::new();
+            assert!(
+                table
+                    .register(TimedAssembly::new(key(1), 10, &mut first))
+                    .is_ok()
+            );
+            let rejected = table
+                .register(TimedAssembly::new(key(1), 20, &mut second))
+                .err()
+                .unwrap();
+            let rejected = table.register(rejected).err().unwrap();
+            let second = rejected.into_buffer();
+            assert_eq!(second.as_ptr(), second_ptr);
+            let rejected = table
+                .register(TimedAssembly::new(key(2), 20, second))
+                .err()
+                .unwrap();
+            assert!(table.get_mut(key(2)).is_none());
+            assert!(table.take_expired(9).is_none());
+            let expired = table.take_expired(10).unwrap();
+            assert_eq!(expired.into_buffer().as_ptr(), first_ptr);
+            assert!(table.register(rejected).is_ok());
+            assert!(table.remove(key(1)).is_none());
+            assert_eq!(
+                table.remove(key(2)).unwrap().into_buffer().as_ptr(),
+                second_ptr
+            );
+        }
+
+        #[test]
         fn timed_assembly_rejects_foreign_and_expired_fragments() {
             let source = super::super::model::Ipv4Address::new(192, 0, 2, 1);
             let destination = super::super::model::Ipv4Address::new(192, 0, 2, 2);
