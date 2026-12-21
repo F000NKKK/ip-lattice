@@ -345,6 +345,8 @@ pub mod reassembly {
         Expired,
         /// Payload assembly rejected the fragment.
         Insert(InsertError),
+        /// Not-ECT and ECN-capable fragments cannot share a datagram.
+        EcnConflict,
     }
 
     impl<'a, const N: usize> TimedAssembly<'a, N> {
@@ -391,6 +393,10 @@ pub mod reassembly {
         ) -> Result<(), TimedError> {
             self.insert(fragment.key, now, fragment.range, fragment.payload)?;
             self.ecn.observe(fragment.ecn);
+            if self.ecn.resolve().is_none() {
+                self.assembly.discarded = true;
+                return Err(TimedError::EcnConflict);
+            }
             if fragment.range.start == 0 {
                 self.first_next_header = Some(fragment.next_header);
             }
