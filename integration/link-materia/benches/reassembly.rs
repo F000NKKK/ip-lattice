@@ -169,7 +169,45 @@ fn parallel_reassembly() {
     }
 }
 
+fn parallel_stack_reassembly() {
+    use std::sync::Barrier;
+    use std::thread;
+
+    const ITERATIONS: usize = 10_000;
+    for workers in [1usize, 2, 4, 8, 16] {
+        let ready = Barrier::new(workers + 1);
+        let done = Barrier::new(workers + 1);
+        let elapsed = thread::scope(|scope| {
+            for _ in 0..workers {
+                let ready = &ready;
+                let done = &done;
+                scope.spawn(move || {
+                    let source = [42; 1024];
+                    let mut buffer = [0; 32768];
+                    ready.wait();
+                    for _ in 0..ITERATIONS {
+                        assemble(black_box(&mut buffer), 16, &source);
+                    }
+                    done.wait();
+                });
+            }
+            let start = Instant::now();
+            ready.wait();
+            done.wait();
+            start.elapsed()
+        });
+        let packets = (workers * ITERATIONS) as f64;
+        let seconds = elapsed.as_secs_f64();
+        println!(
+            "parallel stack {workers:2} threads {:.2} datagrams/s {:.2} GiB/s",
+            packets / seconds,
+            packets * 16384.0 / seconds / 1073741824.0
+        );
+    }
+}
+
 fn main() {
+    parallel_stack_reassembly();
     parallel_reassembly();
     ethernet_ipv4_reassembly();
     ethernet_reassembly();
