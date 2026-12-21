@@ -1418,3 +1418,6 @@ mod tests {
         );
     }
 }
+
+mod bitmap;
+pub use bitmap::BitmapAssembly;
