@@ -517,18 +517,19 @@ impl<'a, const N: usize, A: PayloadAssembly<'a>> TimedAssembly<'a, N, A> {
 ///
 /// Each table belongs to one routing context. No buffers are allocated
 /// internally; removal returns the original assembly to the caller.
-pub struct ReassemblyTable<'a, const S: usize, const N: usize> {
-    slots: [Option<TimedAssembly<'a, N>>; S],
+pub struct ReassemblyTable<'a, const S: usize, const N: usize, A = Assembly<'a, N>> {
+    slots: [Option<TimedAssembly<'a, N, A>>; S],
     discarded: [Option<(DatagramKey, u64)>; S],
 }
 
-impl<'a, const S: usize, const N: usize> Default for ReassemblyTable<'a, S, N> {
+impl<'a, const S: usize, const N: usize, A: PayloadAssembly<'a>> Default
+    for ReassemblyTable<'a, S, N, A> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
+impl<'a, const S: usize, const N: usize, A: PayloadAssembly<'a>> ReassemblyTable<'a, S, N, A> {
     /// Creates an empty table.
     pub fn new() -> Self {
         Self {
@@ -538,7 +539,7 @@ impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
     }
 
     /// Registers a datagram, returning it unchanged on duplicate or capacity failure.
-    pub fn register(&mut self, assembly: TimedAssembly<'a, N>) -> Result<(), TimedAssembly<'a, N>> {
+    pub fn register(&mut self, assembly: TimedAssembly<'a, N, A>) -> Result<(), TimedAssembly<'a, N, A>> {
         if self
             .discarded
             .iter()
@@ -560,7 +561,7 @@ impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
     }
 
     /// Finds an assembly by its wire identity.
-    pub fn get_mut(&mut self, key: DatagramKey) -> Option<&mut TimedAssembly<'a, N>> {
+    pub fn get_mut(&mut self, key: DatagramKey) -> Option<&mut TimedAssembly<'a, N, A>> {
         self.slots
             .iter_mut()
             .flatten()
@@ -569,7 +570,7 @@ impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
 
     /// Removes a matching live assembly, returning ownership to the caller.
     /// Discarded entries must be reclaimed through take_discarded or take_expired.
-    pub fn remove(&mut self, key: DatagramKey) -> Option<TimedAssembly<'a, N>> {
+    pub fn remove(&mut self, key: DatagramKey) -> Option<TimedAssembly<'a, N, A>> {
         self.slots
             .iter_mut()
             .find(|slot| {
@@ -581,7 +582,7 @@ impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
 
     /// Reclaims a discarded buffer while retaining its identity until expiry.
     /// If all tombstone slots are occupied, the assembly remains registered.
-    pub fn take_discarded(&mut self) -> Option<TimedAssembly<'a, N>> {
+    pub fn take_discarded(&mut self) -> Option<TimedAssembly<'a, N, A>> {
         let tombstone = self.discarded.iter_mut().find(|slot| slot.is_none())?;
         let entry = self
             .slots
@@ -602,7 +603,7 @@ impl<'a, const S: usize, const N: usize> ReassemblyTable<'a, S, N> {
     }
 
     /// Removes one expired assembly for caller-managed buffer reclamation.
-    pub fn take_expired(&mut self, now: u64) -> Option<TimedAssembly<'a, N>> {
+    pub fn take_expired(&mut self, now: u64) -> Option<TimedAssembly<'a, N, A>> {
         self.slots
             .iter_mut()
             .find(|slot| slot.as_ref().is_some_and(|entry| entry.expired(now)))?
@@ -1428,6 +1429,12 @@ mod tests {
 
 mod bitmap;
 pub use bitmap::BitmapAssembly;
+
+/// Timed assembly using fixed-size bitmap tracking.
+pub type BitmapTimedAssembly<'a> = TimedAssembly<'a, 0, BitmapAssembly<'a>>;
+
+/// Fixed-capacity table using bitmap payload tracking.
+pub type BitmapReassemblyTable<'a, const S: usize> = ReassemblyTable<'a, S, 0, BitmapAssembly<'a>>;
 
 /// Payload storage contract shared by reassembly algorithms.
 pub trait PayloadAssembly<'a> {
