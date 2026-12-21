@@ -541,6 +541,8 @@ pub mod reassembly {
         Buffer,
         /// The assembled payload length contradicts the first fragment.
         PayloadLength,
+        /// ECN codepoint exceeds two bits.
+        Ecn,
     }
 
     /// Reconstructs the IPv4 header separately from the assembled payload.
@@ -552,6 +554,19 @@ pub mod reassembly {
         payload_len: usize,
         output: &mut [u8],
     ) -> Result<usize, HeaderError> {
+        restore_ipv4_header_with_ecn(first, payload_len, first.bytes()[1] & 3, output)
+    }
+
+    /// Reconstructs an IPv4 header with the resolved datagram ECN codepoint.
+    pub fn restore_ipv4_header_with_ecn(
+        first: &super::ipv4::Ipv4PacketRef<'_>,
+        payload_len: usize,
+        ecn: u8,
+        output: &mut [u8],
+    ) -> Result<usize, HeaderError> {
+        if ecn > 3 {
+            return Err(HeaderError::Ecn);
+        }
         if first.fragment_offset() != 0 || !first.more_fragments() {
             return Err(HeaderError::NotFirst);
         }
@@ -566,6 +581,7 @@ pub mod reassembly {
             .ok_or(HeaderError::TooLarge)?;
         let output = output.get_mut(..header.len()).ok_or(HeaderError::Buffer)?;
         output.copy_from_slice(header);
+        output[1] = (output[1] & !3) | ecn;
         output[2..4].copy_from_slice(&total.to_be_bytes());
         output[6] &= 0x40;
         output[7] = 0;
@@ -591,6 +607,19 @@ pub mod reassembly {
         payload_len: usize,
         output: &mut [u8],
     ) -> Result<usize, HeaderError> {
+        restore_ipv6_header_with_ecn(first, payload_len, first.traffic_class() & 3, output)
+    }
+
+    /// Reconstructs an IPv6 prefix with the resolved datagram ECN codepoint.
+    pub fn restore_ipv6_header_with_ecn(
+        first: &super::ipv6::Ipv6PacketRef<'_>,
+        payload_len: usize,
+        ecn: u8,
+        output: &mut [u8],
+    ) -> Result<usize, HeaderError> {
+        if ecn > 3 {
+            return Err(HeaderError::Ecn);
+        }
         let fragment = first
             .fragment()
             .map_err(HeaderError::Extension)?
@@ -617,6 +646,7 @@ pub mod reassembly {
         }
         let output = output.get_mut(..prefix_len).ok_or(HeaderError::Buffer)?;
         output.copy_from_slice(&bytes[..prefix_len]);
+        output[1] = (output[1] & !0x30) | (ecn << 4);
         output[4..6].copy_from_slice(&total_payload.to_be_bytes());
         output[previous] = fragment.next_header();
         Ok(prefix_len)
