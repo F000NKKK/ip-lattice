@@ -891,6 +891,33 @@ pub mod reassembly {
         }
 
         #[test]
+        fn mixed_raw_and_decoded_fragments_cannot_finalize() {
+            let mut first = [0u8; 56];
+            first[0] = 0x60;
+            first[1] = 0x20;
+            first[5] = 16;
+            first[6] = 44;
+            first[40] = 17;
+            first[43] = 1;
+            let first = super::super::IpPacketRef::parse(&first).unwrap();
+            let fragment = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+            let mut buffer = [0; 16];
+            let mut header = [99; 48];
+            let mut assembly = TimedAssembly::<2>::new(fragment.key(), 100, &mut buffer);
+            assembly.insert_fragment(1, fragment).unwrap();
+            assert_eq!(assembly.resolved_ecn(), Some(2));
+            let last = FragmentRange::new(1, 8, false, 16).unwrap();
+            assembly.insert(fragment.key(), 2, last, &[7; 8]).unwrap();
+            assert!(assembly.complete(2).is_some());
+            assert_eq!(assembly.resolved_ecn(), None);
+            assert!(matches!(
+                assembly.finalize(2, &first, &mut header),
+                Err(FinalizeError::Ecn)
+            ));
+            assert_eq!(header, [99; 48]);
+        }
+
+        #[test]
         fn ipv4_finalization_preserves_storage_and_checksum() {
             let mut first = [0u8; 28];
             first[0] = 0x45;
