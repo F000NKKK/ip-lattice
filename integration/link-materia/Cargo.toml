@@ -9,5 +9,5 @@ publish = false
 
 [dev-dependencies]
 ip-lattice = { path = "../../crates/ip-lattice" }
-link-lattice = "=0.2.0"
+link-lattice = "=0.3.0"
 mem-materia = { version = "=0.5.0", features = ["native"] }

@@ -55,9 +55,9 @@ dependencies = [
 
 [[package]]
 name = "link-lattice"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fd0799516f9b8cc83964787f8855d716c5af8d73cbe94193125ee6568874691"
+checksum = "1bbf431f711984d1215219e896b279adce07271cb486db62237576683f83a610"
 dependencies = [
  "link-lattice-arp",
  "link-lattice-ethernet",
@@ -67,36 +67,45 @@ dependencies = [
 
 [[package]]
 name = "link-lattice-arp"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dd72818b57b6ac035ef75163ef98440a0366c53416fa04185b443e8a58994a2"
+checksum = "5863afaf7ec79d1742a50a0cf23f7dd2527d2d2a28b3ff4c3eff04339a042ea2"
 dependencies = [
  "link-lattice-model",
 ]
 
 [[package]]
-name = "link-lattice-ethernet"
-version = "0.2.0"
+name = "link-lattice-core"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e030b1a83699a960431fec03f01f85421805cc3ae335c30da2dfcb3eaba213d1"
+checksum = "de23f529b209bdbff0953309a0a741ee97e5aba5ad07802ecc9d963d22d827f4"
+
+[[package]]
+name = "link-lattice-ethernet"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f393352d3c6557fc5a31498ca31c6e233575008413e492ca296ec5d5f4b97288"
 dependencies = [
  "link-lattice-model",
 ]
 
 [[package]]
 name = "link-lattice-model"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3dc93969bfad2babf0205d215e1daf3a4af2fe320738cd0b135f2f2c02a9b862"
+checksum = "c6812e7e467cd546ecf4d746b1295a262b305e1f55a051fcb22a3a38337cd80f"
+dependencies = [
+ "link-lattice-core",
+]
 
 [[package]]
 name = "link-lattice-platform"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ff5741f7df04b2bd5fd2dd90e89987594a2c47cf3caf0fba2bda3ab0de6fb53"
+checksum = "0f14f888ca7b1c5f542752fad56695f7f88e6db9ba0cac1fa6a90e9703a25089"
 dependencies = [
  "cap-potentia-core",
- "link-lattice-model",
+ "link-lattice-core",
 ]
 
 [[package]]
