@@ -75,6 +75,8 @@ pub mod reassembly {
     pub enum InsertError {
         /// Fragment overlaps previously accepted bytes.
         Overlap,
+        /// The datagram was invalidated by an earlier conflict.
+        Discarded,
         /// Fragment conflicts with the known final length.
         FinalLength,
         /// No free range slots remain.
@@ -86,12 +88,13 @@ pub mod reassembly {
     /// Caller-owned payload assembly with fixed-capacity range tracking.
     ///
     /// The caller must associate fragments with one datagram and manage expiry.
-    /// Any overlap must cause the caller to discard the datagram.
+    /// Overlap or inconsistent final length permanently invalidates the assembly.
     pub struct Assembly<'a, const N: usize> {
         buffer: &'a mut [u8],
         ranges: [Option<FragmentRange>; N],
         final_len: Option<usize>,
         received: usize,
+        discarded: bool,
     }
 
     impl<'a, const N: usize> Assembly<'a, N> {
@@ -102,16 +105,20 @@ pub mod reassembly {
                 ranges: [None; N],
                 final_len: None,
                 received: 0,
+                discarded: false,
             }
         }
 
         /// Copies one fragment into its final position after validating all bounds.
-        /// Errors leave the assembly and destination bytes unchanged.
+        /// Errors leave destination bytes unchanged. Conflicts invalidate the assembly.
         pub fn insert(
             &mut self,
             range: FragmentRange,
             payload: &[u8],
         ) -> Result<(), InsertError> {
+            if self.discarded {
+                return Err(InsertError::Discarded);
+            }
             if range.end > self.buffer.len() || payload.len() != range.end - range.start {
                 return Err(InsertError::Buffer);
             }
@@ -119,15 +126,18 @@ pub mod reassembly {
                 range.end > end || (!range.more && range.end != end)
                     || (range.more && range.end >= end)
             }) {
+                self.discarded = true;
                 return Err(InsertError::FinalLength);
             }
             for existing in self.ranges.iter().flatten() {
                 if existing.overlaps(range) {
+                    self.discarded = true;
                     return Err(InsertError::Overlap);
                 }
                 if !range.more && (existing.end > range.end
                     || (existing.more && existing.end >= range.end))
                 {
+                    self.discarded = true;
                     return Err(InsertError::FinalLength);
                 }
             }
@@ -144,6 +154,9 @@ pub mod reassembly {
 
         /// Returns the complete payload only when every byte has arrived.
         pub fn complete(&self) -> Option<&[u8]> {
+            if self.discarded {
+                return None;
+            }
             let end = self.final_len?;
             (self.received == end).then(|| &self.buffer[..end])
         }
@@ -165,11 +178,23 @@ pub mod reassembly {
             let last = FragmentRange::new(1, 3, false, 24).unwrap();
             assembly.insert(last, &[2; 3]).unwrap();
             assert!(assembly.complete().is_none());
-            assert_eq!(assembly.insert(last, &[3; 3]), Err(InsertError::Overlap));
             let first = FragmentRange::new(0, 8, true, 24).unwrap();
             assembly.insert(first, &[1; 8]).unwrap();
             assert_eq!(assembly.complete().unwrap(), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2]);
             assert_eq!(assembly.into_buffer()[11..], [99; 13]);
+        }
+
+        #[test]
+        fn overlap_permanently_discards_datagram() {
+            let mut buffer = [99; 24];
+            let mut assembly = Assembly::<2>::new(&mut buffer);
+            let first = FragmentRange::new(0, 8, true, 24).unwrap();
+            let last = FragmentRange::new(1, 3, false, 24).unwrap();
+            assembly.insert(first, &[1; 8]).unwrap();
+            assert_eq!(assembly.insert(first, &[2; 8]), Err(InsertError::Overlap));
+            assert_eq!(assembly.insert(last, &[3; 3]), Err(InsertError::Discarded));
+            assert!(assembly.complete().is_none());
+            assert_eq!(assembly.into_buffer()[..8], [1; 8]);
         }
 
         #[test]
