@@ -3,7 +3,7 @@
 pub mod ndp;
 
 use ip_lattice_model::Ipv6Address;
-use ip_lattice_model::checksum::{checksum, replace_word, sum_words};
+use ip_lattice_model::checksum::{checksum, replace_word};
 
 /// Computes the ICMPv6 checksum with explicit effective pseudo-header addresses.
 /// Returns None if the message length cannot be represented in the pseudo-header.

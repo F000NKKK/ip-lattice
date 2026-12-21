@@ -350,6 +350,14 @@ fn icmpv6_pseudo_header_comparison() {
         header[39] = 58;
         checksum(bytes, model::checksum::sum_words(&header, 0))
     };
+    let legacy = |bytes: &[u8], source: model::Ipv6Address, destination: model::Ipv6Address| {
+        let length = bytes.len() as u32;
+        let sum = model::checksum::sum_words(&std::net::Ipv6Addr::from(source).octets(), 0);
+        let sum = model::checksum::sum_words(&std::net::Ipv6Addr::from(destination).octets(), sum);
+        let sum = model::checksum::sum_words(&length.to_be_bytes(), sum);
+        let sum = model::checksum::sum_words(&[0, 0, 0, 58], sum);
+        checksum(bytes, sum)
+    };
     let direct = |bytes: &[u8], source: model::Ipv6Address, destination: model::Ipv6Address| {
         let length = bytes.len() as u32;
         let sum = source
@@ -378,6 +386,7 @@ fn icmpv6_pseudo_header_comparison() {
                 let expected = ipv6::icmp::message_checksum(bytes, source, destination);
                 assert_eq!(expected, Some(combined(bytes, source, destination)));
                 assert_eq!(expected, Some(direct(bytes, source, destination)));
+                assert_eq!(expected, Some(legacy(bytes, source, destination)));
             }
         }
     }
@@ -393,6 +402,13 @@ fn icmpv6_pseudo_header_comparison() {
         );
         measure("icmpv6 pseudo direct", size, || {
             black_box(direct(
+                black_box(&bytes),
+                black_box(source),
+                black_box(destination),
+            ));
+        });
+        measure("icmpv6 pseudo legacy", size, || {
+            black_box(legacy(
                 black_box(&bytes),
                 black_box(source),
                 black_box(destination),
