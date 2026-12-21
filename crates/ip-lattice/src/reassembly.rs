@@ -357,13 +357,14 @@ impl<'a> DatagramFragment<'a> {
 ///
 /// Times are caller-supplied monotonic ticks in the same units.
 /// The caller must isolate routing contexts and enforce a global quota.
-pub struct TimedAssembly<'a, const N: usize> {
+pub struct TimedAssembly<'a, const N: usize, A = Assembly<'a, N>> {
     key: DatagramKey,
     deadline: u64,
     first_next_header: Option<u8>,
     ecn: EcnSet,
     raw_metadata_missing: bool,
-    assembly: Assembly<'a, N>,
+    assembly: A,
+    lifetime: core::marker::PhantomData<&'a mut [u8]>,
 }
 
 /// Failure to accept a fragment into a timed assembly.
@@ -402,13 +403,21 @@ impl core::error::Error for TimedError {
 impl<'a, const N: usize> TimedAssembly<'a, N> {
     /// Creates an assembly with an absolute, non-refreshing deadline.
     pub fn new(key: DatagramKey, deadline: u64, buffer: &'a mut [u8]) -> Self {
+        Self::with_assembly(key, deadline, Assembly::new(buffer))
+    }
+}
+
+impl<'a, const N: usize, A: PayloadAssembly<'a>> TimedAssembly<'a, N, A> {
+    /// Creates a timed datagram using caller-selected payload storage.
+    pub fn with_assembly(key: DatagramKey, deadline: u64, assembly: A) -> Self {
         Self {
             key,
             deadline,
             first_next_header: None,
             ecn: EcnSet::default(),
             raw_metadata_missing: false,
-            assembly: Assembly::new(buffer),
+            assembly,
+            lifetime: core::marker::PhantomData,
         }
     }
 
@@ -642,7 +651,7 @@ impl core::error::Error for FinalizeError {
     }
 }
 
-impl<const N: usize> TimedAssembly<'_, N> {
+impl<'a, const N: usize, A: PayloadAssembly<'a>> TimedAssembly<'a, N, A> {
     /// Reconstructs a header alongside the existing assembled payload.
     ///
     /// The caller must retain the original accepted offset-zero fragment.
@@ -1420,12 +1429,17 @@ mod tests {
 mod bitmap;
 pub use bitmap::BitmapAssembly;
 
-/// Internal payload storage contract shared by reassembly algorithms.
-trait PayloadAssembly<'a> {
+/// Payload storage contract shared by reassembly algorithms.
+pub trait PayloadAssembly<'a> {
+    /// Validates and inserts a fragment.
     fn insert(&mut self, range: FragmentRange, payload: &[u8]) -> Result<(), InsertError>;
+    /// Returns the complete payload if available.
     fn complete(&self) -> Option<&[u8]>;
+    /// Reports permanent invalidation.
     fn is_discarded(&self) -> bool;
+    /// Permanently invalidates the datagram.
     fn discard(&mut self);
+    /// Returns the original storage.
     fn into_buffer(self) -> &'a mut [u8];
 }
 
