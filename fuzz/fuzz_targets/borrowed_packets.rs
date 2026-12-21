@@ -261,6 +261,42 @@ fuzz_target!(|input: &[u8]| {
         assert_eq!(message.view().echo().unwrap().2, &input[8..input.len().min(usize::from(u16::MAX))]);
     }
 
+    // Construct valid envelopes before corrupting a single arbitrary ICMP bit.
+    {
+        use ip_lattice::{ipv4, ipv6, model};
+        let tail = &input[..input.len().min(4096)];
+        let v4 = model::Ipv4Address::new(192, 0, 2, 1);
+        let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let mut bytes = vec![0; 48 + tail.len()];
+        for header in [20, 40] {
+            let end = header + 8 + tail.len();
+            let bytes = &mut bytes[..end];
+            bytes[header + 8..].copy_from_slice(tail);
+            if header == 20 {
+                let mut packet = ipv4::Ipv4PacketMut::encode(
+                    bytes, 8 + tail.len(), v4, v4, 1, 64,
+                ).unwrap();
+                assert!(ipv4::icmp::encode_echo(packet.payload_mut(), false, old, new));
+                assert!(packet.view().icmp_verified().is_some());
+            } else {
+                let mut packet = ipv6::Ipv6PacketMut::encode(
+                    bytes, 8 + tail.len(), v6, v6, 58, 64,
+                ).unwrap();
+                assert!(ipv6::icmp::encode_echo(packet.payload_mut(), false, old, new, v6, v6));
+                assert!(packet.view().icmp_verified(v6, v6).unwrap().is_some());
+            }
+            packet_contract::check_packets(bytes);
+            let index = header + (initial as usize % (8 + tail.len()));
+            bytes[index] ^= 1u8 << (seed[7] % 8);
+            if header == 20 {
+                assert!(ipv4::Ipv4PacketRef::parse(bytes).unwrap().icmp_verified().is_none());
+            } else {
+                assert!(ipv6::Ipv6PacketRef::parse(bytes).unwrap().icmp_verified(v6, v6).unwrap().is_none());
+            }
+            packet_contract::check_packets(bytes);
+        }
+    }
+
     // Keep length fields valid in additional runs so mutations explore
     // both protocol families and the IPv6 extension walker.
     if input.len() >= 20 {
