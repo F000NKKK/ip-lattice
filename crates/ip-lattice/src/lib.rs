@@ -10,6 +10,31 @@ pub mod path_mtu;
 
 /// Validated fragment ranges for caller-managed reassembly.
 pub mod reassembly {
+    /// ECN codepoints observed across fragments, represented as a four-bit set.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+    pub struct EcnSet(u8);
+
+    impl EcnSet {
+        /// Records the low two bits of an IP traffic class or DS field.
+        pub fn observe(&mut self, traffic_class: u8) {
+            self.0 |= 1 << (traffic_class & 3);
+        }
+
+        /// Resolves the reassembled ECN codepoint.
+        ///
+        /// Returns None for an empty set or a mixture of Not-ECT and ECT/CE.
+        /// CE dominates; a mixture of ECT(0) and ECT(1) resolves to ECT(0).
+        pub fn resolve(self) -> Option<u8> {
+            match self.0 {
+                1 => Some(0),
+                2 => Some(1),
+                4 | 6 => Some(2),
+                8 | 10 | 12 | 14 => Some(3),
+                _ => None,
+            }
+        }
+    }
+
     /// Invalid fragment range.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RangeError {
@@ -565,6 +590,37 @@ pub mod reassembly {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn ecn_resolution_covers_all_codepoint_sets() {
+            let expected = [
+                None,
+                Some(0),
+                Some(1),
+                None,
+                Some(2),
+                None,
+                Some(2),
+                None,
+                Some(3),
+                None,
+                Some(3),
+                None,
+                Some(3),
+                None,
+                Some(3),
+                None,
+            ];
+            for (mask, expected) in expected.into_iter().enumerate() {
+                let mut set = EcnSet::default();
+                for codepoint in 0..4 {
+                    if mask & (1 << codepoint) != 0 {
+                        set.observe(codepoint as u8 | 0xfc);
+                    }
+                }
+                assert_eq!(set.resolve(), expected);
+            }
+        }
 
         #[test]
         fn assembles_out_of_order_without_exposing_gaps() {
