@@ -226,6 +226,7 @@ pub mod reassembly {
         range: FragmentRange,
         /// Protocol following the fragment header.
         next_header: u8,
+        ecn: u8,
         /// Original fragment payload.
         payload: &'a [u8],
     }
@@ -270,7 +271,7 @@ pub mod reassembly {
             packet: &super::IpPacketRef<'a>,
             limit: usize,
         ) -> Result<Option<Self>, FragmentError> {
-            let (key, offset, more, next_header, payload) = match packet {
+            let (key, offset, more, next_header, ecn, payload) = match packet {
                 super::IpPacketRef::V4(packet) => {
                     if !packet.is_fragmented() {
                         return Ok(None);
@@ -285,6 +286,7 @@ pub mod reassembly {
                         packet.fragment_offset(),
                         packet.more_fragments(),
                         packet.protocol(),
+                        packet.bytes()[1] & 3,
                         packet.payload(),
                     )
                 }
@@ -305,6 +307,7 @@ pub mod reassembly {
                         fragment.offset(),
                         fragment.more_fragments(),
                         fragment.next_header(),
+                        packet.traffic_class() & 3,
                         fragment.payload(),
                     )
                 }
@@ -315,6 +318,7 @@ pub mod reassembly {
                 key,
                 range,
                 next_header,
+                ecn,
                 payload,
             }))
         }
@@ -328,6 +332,7 @@ pub mod reassembly {
         key: DatagramKey,
         deadline: u64,
         first_next_header: Option<u8>,
+        ecn: EcnSet,
         assembly: Assembly<'a, N>,
     }
 
@@ -349,6 +354,7 @@ pub mod reassembly {
                 key,
                 deadline,
                 first_next_header: None,
+                ecn: EcnSet::default(),
                 assembly: Assembly::new(buffer),
             }
         }
@@ -384,10 +390,20 @@ pub mod reassembly {
             fragment: DatagramFragment<'_>,
         ) -> Result<(), TimedError> {
             self.insert(fragment.key, now, fragment.range, fragment.payload)?;
+            self.ecn.observe(fragment.ecn);
             if fragment.range.start == 0 {
                 self.first_next_header = Some(fragment.next_header);
             }
             Ok(())
+        }
+
+        /// Aggregated ECN from accepted decoded fragments, if consistent.
+        /// Raw range insertion does not supply ECN metadata.
+        pub fn resolved_ecn(&self) -> Option<u8> {
+            if self.is_discarded() {
+                return None;
+            }
+            self.ecn.resolve()
         }
 
         /// Protocol from the accepted offset-zero decoded fragment.
@@ -784,6 +800,7 @@ pub mod reassembly {
             assert_eq!(assembly.first_next_header(), None);
             assembly.insert_fragment(2, first).unwrap();
             assert_eq!(assembly.first_next_header(), Some(17));
+            assert_eq!(assembly.resolved_ecn(), Some(0));
             assert_eq!(assembly.complete(2).unwrap().len(), 16);
             assert_eq!(
                 assembly.insert_fragment(3, first),
