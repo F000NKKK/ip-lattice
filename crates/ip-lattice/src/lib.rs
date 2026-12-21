@@ -506,12 +506,15 @@ pub mod reassembly {
                 .find(|entry| entry.key == key)
         }
 
-        /// Removes a matching assembly, returning ownership to the caller.
-        /// Use take_discarded for invalidated entries to preserve their tombstones.
+        /// Removes a matching live assembly, returning ownership to the caller.
+        /// Discarded entries must be reclaimed through take_discarded or take_expired.
         pub fn remove(&mut self, key: DatagramKey) -> Option<TimedAssembly<'a, N>> {
             self.slots
                 .iter_mut()
-                .find(|slot| slot.as_ref().is_some_and(|entry| entry.key == key))?
+                .find(|slot| {
+                    slot.as_ref()
+                        .is_some_and(|entry| entry.key == key && !entry.is_discarded())
+                })?
                 .take()
         }
 
@@ -804,6 +807,7 @@ pub mod reassembly {
                 Err(TimedError::Insert(InsertError::Overlap))
             );
             assert!(entry.is_discarded());
+            assert!(table.remove(key).is_none());
             let reclaimed = table.take_discarded().unwrap();
             let buffer = reclaimed.into_buffer();
             assert_eq!(buffer[..8], [1; 8]);
