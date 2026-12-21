@@ -391,12 +391,25 @@ pub mod reassembly {
             now: u64,
             fragment: DatagramFragment<'_>,
         ) -> Result<(), TimedError> {
-            self.insert(fragment.key, now, fragment.range, fragment.payload)?;
-            self.ecn.observe(fragment.ecn);
-            if self.ecn.resolve().is_none() {
+            if self.expired(now) {
+                return Err(TimedError::Expired);
+            }
+            if fragment.key != self.key {
+                return Err(TimedError::Identity);
+            }
+            if self.is_discarded() {
+                return Err(TimedError::Insert(InsertError::Discarded));
+            }
+            let mut ecn = self.ecn;
+            ecn.observe(fragment.ecn);
+            if ecn.resolve().is_none() {
                 self.assembly.discarded = true;
                 return Err(TimedError::EcnConflict);
             }
+            self.assembly
+                .insert(fragment.range, fragment.payload)
+                .map_err(TimedError::Insert)?;
+            self.ecn = ecn;
             if fragment.range.start == 0 {
                 self.first_next_header = Some(fragment.next_header);
             }
