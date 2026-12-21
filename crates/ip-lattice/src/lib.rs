@@ -828,6 +828,45 @@ pub mod reassembly {
         }
 
         #[test]
+        fn restored_headers_preserve_non_ecn_bits() {
+            let mut v4 = [0u8; 28];
+            v4[0] = 0x45;
+            v4[1] = 0xaa;
+            v4[3] = 28;
+            v4[6] = 0x20;
+            let v4 = super::super::ipv4::Ipv4PacketRef::parse(&v4).unwrap();
+            let mut output = [99; 48];
+            assert_eq!(restore_ipv4_header_with_ecn(&v4, 8, 3, &mut output), Ok(20));
+            assert_eq!(output[1], 0xab);
+            let restored = super::super::ipv4::Ipv4PacketRef::parse(&output).unwrap();
+            assert!(restored.verify_header_checksum());
+            let before = output;
+            assert_eq!(
+                restore_ipv4_header_with_ecn(&v4, 8, 4, &mut output),
+                Err(HeaderError::Ecn)
+            );
+            assert_eq!(output, before);
+
+            let mut v6 = [0u8; 56];
+            v6[0] = 0x6a;
+            v6[1] = 0xab;
+            v6[2] = 0xcd;
+            v6[3] = 0xef;
+            v6[5] = 16;
+            v6[6] = 44;
+            v6[40] = 17;
+            let v6 = super::super::ipv6::Ipv6PacketRef::parse(&v6).unwrap();
+            assert_eq!(restore_ipv6_header_with_ecn(&v6, 8, 3, &mut output), Ok(40));
+            assert_eq!(&output[..4], &[0x6a, 0xbb, 0xcd, 0xef]);
+            let before = output;
+            assert_eq!(
+                restore_ipv6_header_with_ecn(&v6, 8, 4, &mut output),
+                Err(HeaderError::Ecn)
+            );
+            assert_eq!(output, before);
+        }
+
+        #[test]
         fn conflicting_ecn_discards_without_copying() {
             let mut first = [0u8; 56];
             first[0] = 0x60;
