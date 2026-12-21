@@ -424,6 +424,8 @@ pub mod reassembly {
     /// Failure to reconstruct an IPv4 header.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum HeaderError {
+        /// IPv6 extension traversal failed.
+        Extension(super::ipv6::ExtensionError),
         /// The supplied packet is not the first fragment.
         NotFirst,
         /// The reconstructed packet exceeds the IPv4 length limit.
@@ -465,6 +467,42 @@ pub mod reassembly {
         }
         output[10..12].copy_from_slice(&(!(sum as u16)).to_be_bytes());
         Ok(output.len())
+    }
+
+    /// Reconstructs the IPv6 unfragmentable prefix without copying payload.
+    ///
+    /// The caller supplies the first fragment of the completed datagram.
+    /// The returned prefix excludes the Fragment header and points directly
+    /// to the first header in the assembled fragmentable payload.
+    pub fn restore_ipv6_header(
+        first: &super::ipv6::Ipv6PacketRef<'_>,
+        payload_len: usize,
+        output: &mut [u8],
+    ) -> Result<usize, HeaderError> {
+        let fragment = first
+            .fragment()
+            .map_err(HeaderError::Extension)?
+            .ok_or(HeaderError::NotFirst)?;
+        if fragment.offset() != 0 {
+            return Err(HeaderError::NotFirst);
+        }
+        let bytes = first.bytes();
+        let prefix_len = bytes.len() - fragment.payload().len() - 8;
+        let total_payload = (prefix_len - 40)
+            .checked_add(payload_len)
+            .and_then(|len| u16::try_from(len).ok())
+            .ok_or(HeaderError::TooLarge)?;
+        let mut previous = 6;
+        let mut cursor = 40;
+        while cursor < prefix_len {
+            previous = cursor;
+            cursor += (usize::from(bytes[cursor + 1]) + 1) * 8;
+        }
+        let output = output.get_mut(..prefix_len).ok_or(HeaderError::Buffer)?;
+        output.copy_from_slice(&bytes[..prefix_len]);
+        output[4..6].copy_from_slice(&total_payload.to_be_bytes());
+        output[previous] = fragment.next_header();
+        Ok(prefix_len)
     }
 
     #[cfg(test)]
