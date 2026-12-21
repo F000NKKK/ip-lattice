@@ -34,6 +34,18 @@ pub enum RangeError {
     TooLarge,
 }
 
+impl core::fmt::Display for RangeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "A fragment contains no bytes",
+            Self::Misaligned => "A non-final fragment is not aligned to eight bytes",
+            Self::TooLarge => "The fragment exceeds the caller's datagram limit",
+        })
+    }
+}
+
+impl core::error::Error for RangeError {}
+
 /// Validated byte range of a fragment within a datagram.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FragmentRange {
@@ -92,6 +104,20 @@ pub enum InsertError {
     /// Payload length or destination buffer does not match the range.
     Buffer,
 }
+
+impl core::fmt::Display for InsertError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Overlap => "Fragment overlaps previously accepted bytes",
+            Self::Discarded => "The datagram was invalidated by an earlier conflict",
+            Self::FinalLength => "Fragment conflicts with the known final length",
+            Self::Capacity => "No free range slots remain",
+            Self::Buffer => "Payload length or destination buffer does not match the range",
+        })
+    }
+}
+
+impl core::error::Error for InsertError {}
 
 /// Caller-owned payload assembly with fixed-capacity range tracking.
 ///
@@ -228,6 +254,17 @@ pub enum FragmentError {
     Range(RangeError),
 }
 
+impl core::fmt::Display for FragmentError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Extension(_) => "IPv6 extension traversal failed",
+            Self::Range(_) => "Fragment range is invalid",
+        })
+    }
+}
+
+impl core::error::Error for FragmentError {}
+
 impl<'a> DatagramFragment<'a> {
     /// Wire identity of the decoded fragment.
     pub fn key(&self) -> DatagramKey {
@@ -337,6 +374,19 @@ pub enum TimedError {
     /// Not-ECT and ECN-capable fragments cannot share a datagram.
     EcnConflict,
 }
+
+impl core::fmt::Display for TimedError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Identity => "Fragment belongs to another datagram",
+            Self::Expired => "The fixed deadline has elapsed",
+            Self::Insert(_) => "Payload assembly rejected the fragment",
+            Self::EcnConflict => "Not-ECT and ECN-capable fragments cannot share a datagram",
+        })
+    }
+}
+
+impl core::error::Error for TimedError {}
 
 impl<'a, const N: usize> TimedAssembly<'a, N> {
     /// Creates an assembly with an absolute, non-refreshing deadline.
@@ -566,6 +616,19 @@ pub enum FinalizeError {
     Header(HeaderError),
 }
 
+impl core::fmt::Display for FinalizeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Incomplete => "Assembly is incomplete, expired or discarded",
+            Self::Identity => "First fragment identity or protocol does not match",
+            Self::Ecn => "Decoded ECN metadata is unavailable",
+            Self::Header(_) => "Header reconstruction failed",
+        })
+    }
+}
+
+impl core::error::Error for FinalizeError {}
+
 impl<const N: usize> TimedAssembly<'_, N> {
     /// Reconstructs a header alongside the existing assembled payload.
     ///
@@ -620,6 +683,21 @@ pub enum HeaderError {
     /// ECN codepoint exceeds two bits.
     Ecn,
 }
+
+impl core::fmt::Display for HeaderError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Extension(_) => "IPv6 extension traversal failed",
+            Self::NotFirst => "The supplied packet is not the first fragment",
+            Self::TooLarge => "The reconstructed packet exceeds the IP length limit",
+            Self::Buffer => "Destination header storage is insufficient",
+            Self::PayloadLength => "The assembled payload length contradicts the first fragment",
+            Self::Ecn => "ECN codepoint exceeds two bits",
+        })
+    }
+}
+
+impl core::error::Error for HeaderError {}
 
 /// Reconstructs the IPv4 header separately from the assembled payload.
 ///
