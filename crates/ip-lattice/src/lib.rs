@@ -156,6 +156,11 @@ pub mod reassembly {
             (self.received == end).then(|| &self.buffer[..end])
         }
 
+        /// Whether a conflicting fragment permanently invalidated this datagram.
+        pub fn is_discarded(&self) -> bool {
+            self.discarded
+        }
+
         /// Releases the original caller-owned buffer.
         pub fn into_buffer(self) -> &'a mut [u8] {
             self.buffer
@@ -411,6 +416,17 @@ pub mod reassembly {
                 .take()
         }
 
+        /// Removes one invalidated assembly for caller-managed buffer reclamation.
+        pub fn take_discarded(&mut self) -> Option<TimedAssembly<'a, N>> {
+            self.slots
+                .iter_mut()
+                .find(|slot| {
+                    slot.as_ref()
+                        .is_some_and(|entry| entry.assembly.is_discarded())
+                })?
+                .take()
+        }
+
         /// Removes one expired assembly for caller-managed buffer reclamation.
         pub fn take_expired(&mut self, now: u64) -> Option<TimedAssembly<'a, N>> {
             self.slots
@@ -522,6 +538,34 @@ pub mod reassembly {
                 &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2]
             );
             assert_eq!(assembly.into_buffer()[11..], [99; 13]);
+        }
+
+        #[test]
+        fn discarded_table_entry_can_be_reclaimed() {
+            let key = DatagramKey::V4 {
+                source: super::super::model::Ipv4Address::new(192, 0, 2, 1),
+                destination: super::super::model::Ipv4Address::new(192, 0, 2, 2),
+                protocol: 17,
+                identification: 1,
+            };
+            let mut buffer = [0; 16];
+            let mut table = ReassemblyTable::<1, 2>::new();
+            assert!(
+                table
+                    .register(TimedAssembly::new(key, 100, &mut buffer))
+                    .is_ok()
+            );
+            assert!(table.take_discarded().is_none());
+            let range = FragmentRange::new(0, 8, true, 16).unwrap();
+            let entry = table.get_mut(key).unwrap();
+            entry.insert(key, 1, range, &[1; 8]).unwrap();
+            assert_eq!(
+                entry.insert(key, 2, range, &[2; 8]),
+                Err(TimedError::Insert(InsertError::Overlap))
+            );
+            let reclaimed = table.take_discarded().unwrap();
+            assert_eq!(reclaimed.into_buffer()[..8], [1; 8]);
+            assert!(table.get_mut(key).is_none());
         }
 
         #[test]
