@@ -600,3 +600,60 @@ fn pooled_ndp_feedback_updates_route_and_neighbor_without_allocating() {
     let allocations = COUNT.with(|count| count.replace(None).unwrap());
     assert_eq!(allocations, 0);
 }
+
+#[test]
+fn verified_icmp_rejects_corrupted_frame_without_allocating() {
+    let v4 = model::Ipv4Address::new(192, 0, 2, 1);
+    let v6 = model::Ipv6Address::new([0; 8]);
+    let tags = [
+        ethernet::VlanTag::new(ethernet::EtherType::SERVICE_VLAN, 100).unwrap(),
+        ethernet::VlanTag::new(ethernet::EtherType::VLAN, 200).unwrap(),
+    ];
+    for depth in 0..=2 {
+        for version in [4, 6] {
+            let start = 14 + depth * 4;
+            let mut owner = mem_materia::Buffer::new(vec![0x5a; start + 128 + 16]);
+            let base = owner.as_ref().as_ptr();
+            COUNT.with(|count| count.set(Some(0)));
+            let kind = if version == 4 {
+                ethernet::EtherType::IPV4
+            } else {
+                ethernet::EtherType::IPV6
+            };
+            let payload = ethernet::encode_header(
+                owner.as_mut(),
+                MacAddress::new([2; 6]),
+                MacAddress::new([4; 6]),
+                &tags[..depth],
+                kind,
+            )
+            .unwrap();
+            if version == 4 {
+                let mut ip = ipv4::Ipv4PacketMut::encode(payload, 108, v4, v4, 1, 64).unwrap();
+                assert!(ipv4::icmp::encode_echo(ip.payload_mut(), false, 1, 2));
+            } else {
+                let mut ip = ipv6::Ipv6PacketMut::encode(payload, 88, v6, v6, 58, 64).unwrap();
+                assert!(ipv6::icmp::encode_echo(ip.payload_mut(), false, 1, 2, v6, v6));
+            }
+            // Corrupt the last ICMP payload byte, not Ethernet padding.
+            owner.as_mut()[start + 127] ^= 1;
+            let frame = ethernet::EthernetFrame::from_owner(owner).unwrap();
+            let view = frame.view().unwrap();
+            let inner = view.encapsulated().unwrap();
+            if version == 4 {
+                let ip = ipv4::Ipv4PacketRef::parse(inner.payload()).unwrap();
+                assert!(ip.verify_header_checksum());
+                assert!(ip.icmp().is_some());
+                assert!(ip.icmp_verified().is_none());
+            } else {
+                let ip = ipv6::Ipv6PacketRef::parse(inner.payload()).unwrap();
+                assert!(ip.icmp().unwrap().is_some());
+                assert!(ip.icmp_verified(v6, v6).unwrap().is_none());
+            }
+            let owner = frame.into_owner();
+            assert_eq!(owner.as_ref().as_ptr(), base);
+            assert_eq!(&owner.as_ref()[start + 128..], &[0x5a; 16]);
+            assert_eq!(COUNT.with(|count| count.replace(None).unwrap()), 0);
+        }
+    }
+}
