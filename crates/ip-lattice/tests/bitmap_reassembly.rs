@@ -159,7 +159,10 @@ fn range_capacity_exhaustion_does_not_limit_bitmap_coverage() {
     ));
     bitmap.insert(tail, &[2; 8]).unwrap();
     assert!(list.complete().is_none());
-    assert_eq!(bitmap.complete().unwrap(), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2]);
+    assert_eq!(
+        bitmap.complete().unwrap(),
+        &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2]
+    );
 }
 
 #[test]
@@ -185,13 +188,8 @@ fn randomized_partitions_and_arrival_orders_match() {
             .iter()
             .enumerate()
             .map(|(index, &len)| {
-                let range = FragmentRange::new(
-                    (offset / 8) as u16,
-                    len,
-                    index + 1 < count,
-                    size,
-                )
-                .unwrap();
+                let range =
+                    FragmentRange::new((offset / 8) as u16, len, index + 1 < count, size).unwrap();
                 offset += len;
                 range
             })
@@ -235,10 +233,22 @@ fn randomized_overlaps_are_transactionally_rejected() {
             let mut bitmap = BitmapAssembly::new(&mut right);
             list.insert(first, &[1; 32]).unwrap();
             bitmap.insert(first, &[1; 32]).unwrap();
-            assert!(matches!(list.insert(conflict, &[2; 16]), Err(InsertError::Overlap)));
-            assert!(matches!(bitmap.insert(conflict, &[2; 16]), Err(InsertError::Overlap)));
-            assert!(matches!(list.insert(first, &[3; 32]), Err(InsertError::Discarded)));
-            assert!(matches!(bitmap.insert(first, &[3; 32]), Err(InsertError::Discarded)));
+            assert!(matches!(
+                list.insert(conflict, &[2; 16]),
+                Err(InsertError::Overlap)
+            ));
+            assert!(matches!(
+                bitmap.insert(conflict, &[2; 16]),
+                Err(InsertError::Overlap)
+            ));
+            assert!(matches!(
+                list.insert(first, &[3; 32]),
+                Err(InsertError::Discarded)
+            ));
+            assert!(matches!(
+                bitmap.insert(first, &[3; 32]),
+                Err(InsertError::Discarded)
+            ));
             assert!(list.complete().is_none());
             assert!(bitmap.complete().is_none());
         }
