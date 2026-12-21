@@ -309,7 +309,9 @@ fn ethernet_ipv4_fragments_reassemble_in_materia_slot() {
         assert_eq!(&packet.payload[..8], &[42; 8]);
         assert_eq!(&packet.payload[8..], &[77; 8]);
         assert_eq!(packet.header.len(), 20);
+        assert_eq!(packet.header[2..4], [0, 36]);
     }
+    header[20..36].copy_from_slice(&lease.as_ref()[..16]);
     assert!(
         ipv4::Ipv4PacketRef::parse(&header)
             .unwrap()
