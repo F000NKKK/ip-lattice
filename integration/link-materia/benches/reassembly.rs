@@ -81,7 +81,57 @@ fn ethernet_reassembly() {
     }
 }
 
+fn ethernet_ipv4_reassembly() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{DatagramFragment, TimedAssembly};
+    use link_lattice::ethernet::EthernetFrame;
+
+    let pool = SlabPool::new(Layout::from_size_align(32768, 64).unwrap(), 1).unwrap();
+    for count in [2usize, 4, 8, 16, 32] {
+        let mut frames = [[0u8; 1058]; 32];
+        for (index, frame) in frames[..count].iter_mut().enumerate() {
+            frame[12..14].copy_from_slice(&[8, 0]);
+            frame[14] = 0x45;
+            frame[16..18].copy_from_slice(&1044u16.to_be_bytes());
+            let flags = (index as u16 * 128) | if index + 1 < count { 0x2000 } else { 0 };
+            frame[20..22].copy_from_slice(&flags.to_be_bytes());
+            frame[22] = 64;
+            frame[23] = 17;
+            let checksum = ip_lattice::model::checksum::checksum(&frame[14..34], 0);
+            frame[24..26].copy_from_slice(&checksum.to_be_bytes());
+            frame[34..].fill(index as u8);
+        }
+        let first_bytes = frames[0];
+        let first = IpPacketRef::parse(&first_bytes[14..]).unwrap();
+        let key = DatagramFragment::from_packet(&first, 32768)
+            .unwrap()
+            .unwrap()
+            .key();
+        let mut header = [0; 20];
+        measure("ethernet ipv4 borrowed", count, || {
+            let mut lease = pool.try_acquire().unwrap();
+            let mut assembly = TimedAssembly::<32>::new(key, 100, lease.as_mut());
+            for bytes in frames[..count].iter_mut().rev() {
+                let mut frame = EthernetFrame::from_owner(black_box(&mut bytes[..]))
+                    .ok()
+                    .unwrap();
+                let mut view = frame.view_mut().unwrap();
+                let inner = view.encapsulated_mut_bounded(0).unwrap();
+                let payload = inner.into_payload();
+                let packet = IpPacketRef::parse(&payload).unwrap();
+                let fragment = DatagramFragment::from_packet(&packet, 32768)
+                    .unwrap()
+                    .unwrap();
+                assembly.insert_fragment(1, fragment).unwrap();
+            }
+            let packet = assembly.finalize(2, &first, &mut header).unwrap();
+            black_box((packet.header, packet.payload));
+        });
+    }
+}
+
 fn main() {
+    ethernet_ipv4_reassembly();
     ethernet_reassembly();
     let source = [42; 1024];
     let mut stack = [0; 32768];
