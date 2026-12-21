@@ -784,6 +784,42 @@ pub mod reassembly {
         }
 
         #[test]
+        fn full_tombstone_table_retains_discarded_assembly() {
+            let key = |identification| DatagramKey::V4 {
+                source: super::super::model::Ipv4Address::new(192, 0, 2, 1),
+                destination: super::super::model::Ipv4Address::new(192, 0, 2, 2),
+                protocol: 17,
+                identification,
+            };
+            let mut first = [0; 16];
+            let mut second = [0; 16];
+            let mut table = ReassemblyTable::<1, 2>::new();
+            let range = FragmentRange::new(0, 8, true, 16).unwrap();
+            assert!(
+                table
+                    .register(TimedAssembly::new(key(1), 100, &mut first))
+                    .is_ok()
+            );
+            let entry = table.get_mut(key(1)).unwrap();
+            entry.insert(key(1), 1, range, &[1; 8]).unwrap();
+            assert!(entry.insert(key(1), 2, range, &[2; 8]).is_err());
+            assert!(table.take_discarded().is_some());
+            assert!(
+                table
+                    .register(TimedAssembly::new(key(2), 200, &mut second))
+                    .is_ok()
+            );
+            let entry = table.get_mut(key(2)).unwrap();
+            entry.insert(key(2), 3, range, &[3; 8]).unwrap();
+            assert!(entry.insert(key(2), 4, range, &[4; 8]).is_err());
+            assert!(table.take_discarded().is_none());
+            assert!(table.get_mut(key(2)).unwrap().is_discarded());
+            table.purge_discarded(100);
+            assert!(table.take_discarded().is_some());
+            assert!(table.get_mut(key(2)).is_none());
+        }
+
+        #[test]
         fn discarded_table_entry_can_be_reclaimed() {
             let key = DatagramKey::V4 {
                 source: super::super::model::Ipv4Address::new(192, 0, 2, 1),
