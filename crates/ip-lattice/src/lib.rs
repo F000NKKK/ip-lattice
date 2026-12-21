@@ -167,6 +167,100 @@ pub mod reassembly {
         }
     }
 
+    /// Wire identity of a fragmented datagram within one routing context.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum DatagramKey {
+        /// IPv4 reassembly identity.
+        V4 {
+            /// Source address.
+            source: super::model::Ipv4Address,
+            /// Destination address.
+            destination: super::model::Ipv4Address,
+            /// IP protocol number.
+            protocol: u8,
+            /// IPv4 identification.
+            identification: u16,
+        },
+        /// IPv6 reassembly identity.
+        V6 {
+            /// Source address.
+            source: super::model::Ipv6Address,
+            /// Destination address.
+            destination: super::model::Ipv6Address,
+            /// IPv6 fragment identification.
+            identification: u32,
+        },
+    }
+
+    /// A single bounded assembly with an immutable identity and deadline.
+    ///
+    /// Times are caller-supplied monotonic ticks in the same units.
+    /// The caller must isolate routing contexts and enforce a global quota.
+    pub struct TimedAssembly<'a, const N: usize> {
+        key: DatagramKey,
+        deadline: u64,
+        assembly: Assembly<'a, N>,
+    }
+
+    /// Failure to accept a fragment into a timed assembly.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TimedError {
+        /// Fragment belongs to another datagram.
+        Identity,
+        /// The fixed deadline has elapsed.
+        Expired,
+        /// Payload assembly rejected the fragment.
+        Insert(InsertError),
+    }
+
+    impl<'a, const N: usize> TimedAssembly<'a, N> {
+        /// Creates an assembly with an absolute, non-refreshing deadline.
+        pub fn new(key: DatagramKey, deadline: u64, buffer: &'a mut [u8]) -> Self {
+            Self {
+                key,
+                deadline,
+                assembly: Assembly::new(buffer),
+            }
+        }
+
+        /// Whether the deadline has elapsed.
+        pub fn expired(&self, now: u64) -> bool {
+            now >= self.deadline
+        }
+
+        /// Inserts a fragment only into its matching, live datagram.
+        pub fn insert(
+            &mut self,
+            key: DatagramKey,
+            now: u64,
+            range: FragmentRange,
+            payload: &[u8],
+        ) -> Result<(), TimedError> {
+            if self.expired(now) {
+                return Err(TimedError::Expired);
+            }
+            if key != self.key {
+                return Err(TimedError::Identity);
+            }
+            self.assembly
+                .insert(range, payload)
+                .map_err(TimedError::Insert)
+        }
+
+        /// Returns a complete payload only before expiry.
+        pub fn complete(&self, now: u64) -> Option<&[u8]> {
+            if self.expired(now) {
+                return None;
+            }
+            self.assembly.complete()
+        }
+
+        /// Returns the original buffer regardless of assembly state.
+        pub fn into_buffer(self) -> &'a mut [u8] {
+            self.assembly.into_buffer()
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
