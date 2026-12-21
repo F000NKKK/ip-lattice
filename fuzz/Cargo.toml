@@ -19,3 +19,10 @@ path = "fuzz_targets/borrowed_packets.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "reassembly"
+path = "fuzz_targets/reassembly.rs"
+test = false
+doc = false
+bench = false
