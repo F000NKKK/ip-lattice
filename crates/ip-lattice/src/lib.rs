@@ -31,12 +31,7 @@ pub mod reassembly {
 
     impl FragmentRange {
         /// Validates wire offset, payload length and caller-defined size limit.
-        pub fn new(
-            offset: u16,
-            len: usize,
-            more: bool,
-            limit: usize,
-        ) -> Result<Self, RangeError> {
+        pub fn new(offset: u16, len: usize, more: bool, limit: usize) -> Result<Self, RangeError> {
             if len == 0 {
                 return Err(RangeError::Empty);
             }
@@ -111,11 +106,7 @@ pub mod reassembly {
 
         /// Copies one fragment into its final position after validating all bounds.
         /// Errors leave destination bytes unchanged. Conflicts invalidate the assembly.
-        pub fn insert(
-            &mut self,
-            range: FragmentRange,
-            payload: &[u8],
-        ) -> Result<(), InsertError> {
+        pub fn insert(&mut self, range: FragmentRange, payload: &[u8]) -> Result<(), InsertError> {
             if self.discarded {
                 return Err(InsertError::Discarded);
             }
@@ -123,7 +114,8 @@ pub mod reassembly {
                 return Err(InsertError::Buffer);
             }
             if self.final_len.is_some_and(|end| {
-                range.end > end || (!range.more && range.end != end)
+                range.end > end
+                    || (!range.more && range.end != end)
                     || (range.more && range.end >= end)
             }) {
                 self.discarded = true;
@@ -134,14 +126,17 @@ pub mod reassembly {
                     self.discarded = true;
                     return Err(InsertError::Overlap);
                 }
-                if !range.more && (existing.end > range.end
-                    || (existing.more && existing.end >= range.end))
+                if !range.more
+                    && (existing.end > range.end || (existing.more && existing.end >= range.end))
                 {
                     self.discarded = true;
                     return Err(InsertError::FinalLength);
                 }
             }
-            let slot = self.ranges.iter_mut().find(|slot| slot.is_none())
+            let slot = self
+                .ranges
+                .iter_mut()
+                .find(|slot| slot.is_none())
                 .ok_or(InsertError::Capacity)?;
             self.buffer[range.bytes()].copy_from_slice(payload);
             *slot = Some(range);
@@ -272,7 +267,11 @@ pub mod reassembly {
             };
             let range = FragmentRange::new(offset, payload.len(), more, limit.min(65535))
                 .map_err(FragmentError::Range)?;
-            Ok(Some(Self { key, range, payload }))
+            Ok(Some(Self {
+                key,
+                range,
+                payload,
+            }))
         }
     }
 
@@ -518,7 +517,10 @@ pub mod reassembly {
             assert!(assembly.complete().is_none());
             let first = FragmentRange::new(0, 8, true, 24).unwrap();
             assembly.insert(first, &[1; 8]).unwrap();
-            assert_eq!(assembly.complete().unwrap(), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2]);
+            assert_eq!(
+                assembly.complete().unwrap(),
+                &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2]
+            );
             assert_eq!(assembly.into_buffer()[11..], [99; 13]);
         }
 
@@ -744,10 +746,7 @@ pub mod reassembly {
                 FragmentRange::new(0, 7, true, 64),
                 Err(RangeError::Misaligned)
             );
-            assert_eq!(
-                FragmentRange::new(0, 0, false, 64),
-                Err(RangeError::Empty)
-            );
+            assert_eq!(FragmentRange::new(0, 0, false, 64), Err(RangeError::Empty));
             assert_eq!(
                 FragmentRange::new(8, 1, false, 64),
                 Err(RangeError::TooLarge)
