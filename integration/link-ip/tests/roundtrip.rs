@@ -603,6 +603,17 @@ fn pooled_ndp_feedback_updates_route_and_neighbor_without_allocating() {
 
 #[test]
 fn verified_icmp_rejects_corrupted_frame_without_allocating() {
+    use mem_materia::SlabPool;
+
+    let pool = SlabPool::new(Layout::from_size_align(192, 64).unwrap(), 1).unwrap();
+    corrupted_frame_roundtrip(&pool, |pool| pool.try_acquire().unwrap());
+    corrupted_frame_roundtrip(&pool, |pool| pool.try_borrow().unwrap());
+}
+
+fn corrupted_frame_roundtrip<'a, B: AsRef<[u8]> + AsMut<[u8]>>(
+    pool: &'a mem_materia::SlabPool,
+    acquire: impl Fn(&'a mem_materia::SlabPool) -> B,
+) {
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
     let v6 = model::Ipv6Address::new([0; 8]);
     let tags = [
@@ -612,9 +623,11 @@ fn verified_icmp_rejects_corrupted_frame_without_allocating() {
     for depth in 0..=2 {
         for version in [4, 6] {
             let start = 14 + depth * 4;
-            let mut owner = mem_materia::Buffer::new(vec![0x5a; start + 128 + 16]);
-            let base = owner.as_ref().as_ptr();
             COUNT.with(|count| count.set(Some(0)));
+            let mut owner = mem_materia::Buffer::new(acquire(pool));
+            owner.retain(0..start + 128 + 16).unwrap();
+            owner.as_mut().fill(0x5a);
+            let base = owner.as_ref().as_ptr();
             let kind = if version == 4 {
                 ethernet::EtherType::IPV4
             } else {
@@ -637,7 +650,10 @@ fn verified_icmp_rejects_corrupted_frame_without_allocating() {
             }
             // Corrupt the last ICMP payload byte, not Ethernet padding.
             owner.as_mut()[start + 127] ^= 1;
-            let frame = ethernet::EthernetFrame::from_owner(owner).unwrap();
+            let frame = match ethernet::EthernetFrame::from_owner(owner) {
+                Ok(frame) => frame,
+                Err(_) => panic!("encoded frame must parse"),
+            };
             let view = frame.view().unwrap();
             let inner = view.encapsulated().unwrap();
             if version == 4 {
@@ -653,6 +669,10 @@ fn verified_icmp_rejects_corrupted_frame_without_allocating() {
             let owner = frame.into_owner();
             assert_eq!(owner.as_ref().as_ptr(), base);
             assert_eq!(&owner.as_ref()[start + 128..], &[0x5a; 16]);
+            drop(owner);
+            let returned = acquire(pool);
+            assert_eq!(returned.as_ref().as_ptr(), base);
+            drop(returned);
             assert_eq!(COUNT.with(|count| count.replace(None).unwrap()), 0);
         }
     }
