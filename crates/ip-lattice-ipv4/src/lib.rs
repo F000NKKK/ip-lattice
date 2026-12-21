@@ -325,8 +325,7 @@ mod tests {
             let header_len = usize::from(ihl) * 4;
             let total = header_len + 9;
             let mut bytes = [42; 80];
-            Ipv4PacketMut::encode(&mut bytes, total - 20, address, address, 1, 64)
-                .unwrap();
+            Ipv4PacketMut::encode(&mut bytes, total - 20, address, address, 1, 64).unwrap();
             bytes[0] = 0x40 | ihl;
             let mut packet = Ipv4PacketMut::parse(&mut bytes).unwrap();
             packet.update_header_checksum();

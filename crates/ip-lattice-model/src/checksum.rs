@@ -178,7 +178,11 @@ mod tests {
                     0 => 0,
                     1 => (index * 37 + 11) as u8,
                     _ => {
-                        if index % 2 == 0 { 0xff } else { 0 }
+                        if index % 2 == 0 {
+                            0xff
+                        } else {
+                            0
+                        }
                     }
                 };
             }

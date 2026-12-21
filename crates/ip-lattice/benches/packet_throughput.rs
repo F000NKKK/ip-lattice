@@ -577,7 +577,14 @@ fn main() {
         });
         measure("ipv6 icmp verified", size, || {
             let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
-            black_box(packet.icmp_verified(v6, v6).unwrap().unwrap().echo().unwrap());
+            black_box(
+                packet
+                    .icmp_verified(v6, v6)
+                    .unwrap()
+                    .unwrap()
+                    .echo()
+                    .unwrap(),
+            );
         });
         measure("ipv6 mutable hop limit", size, || {
             let mut packet = ipv6::Ipv6PacketMut::parse(black_box(&mut bytes)).unwrap();

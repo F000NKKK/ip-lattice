@@ -603,7 +603,7 @@ fn pooled_ndp_feedback_updates_route_and_neighbor_without_allocating() {
 
 #[test]
 fn verified_icmp_rejects_corrupted_frame_without_allocating() {
-    use mem_materia::SlabPool;
+    use mem_materia::native::SlabPool;
 
     let pool = SlabPool::new(Layout::from_size_align(192, 64).unwrap(), 1).unwrap();
     corrupted_frame_roundtrip(&pool, |pool| pool.try_acquire().unwrap());
@@ -611,8 +611,8 @@ fn verified_icmp_rejects_corrupted_frame_without_allocating() {
 }
 
 fn corrupted_frame_roundtrip<'a, B: AsRef<[u8]> + AsMut<[u8]>>(
-    pool: &'a mem_materia::SlabPool,
-    acquire: impl Fn(&'a mem_materia::SlabPool) -> B,
+    pool: &'a mem_materia::native::SlabPool,
+    acquire: impl Fn(&'a mem_materia::native::SlabPool) -> B,
 ) {
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
     let v6 = model::Ipv6Address::new([0; 8]);
