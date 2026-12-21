@@ -7,6 +7,12 @@ First release draft (0.1.0).
 ### Added
 
 - Borrowed ICMPv4 and ICMPv6 messages with checksum verification and in-place Echo encoding.
+- Caller-owned IPv4/IPv6 Path MTU decrease on checksum-valid ICMP feedback
+  matched to a recent, unfragmented TCP/UDP transmission with base IP headers.
+- Fixed-capacity Path MTU transmission history with expiry, retaining only
+  header prefixes so sent packet buffers can return to the pool immediately.
+- Userspace IPv6 route and neighbor leases for authorized advertisements,
+  including route expiry/withdrawal and solicited neighbor reachability aging.
 - Typed IPv6 default-router lifetime and preference, including RFC 4191
   normalization of the reserved Router Advertisement preference.
 - Standalone packet-parse comparison against etherparse and pnet_packet.

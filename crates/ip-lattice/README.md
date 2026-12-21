@@ -8,6 +8,19 @@ Portable facade for inspecting IPv4 and IPv6 packets without copying their bytes
 
 `IpPacketRef` dispatches by the IP version nibble; `IpPacket<B>` keeps the supplied byte owner and returns it on validation failure. Packet parsing validates structure, not the IPv4 header checksum. Payload starts after the IP header; for IPv6 upper-layer bytes after extension headers use `ipv6::Ipv6PacketRef::upper_layer()`.
 
+The caller-owned `path_mtu::PathMtu` state reduces an IPv4 or IPv6 estimate after
+validated ICMP feedback matches a recent TCP/UDP transmission record. It borrows
+both packets. Alternatively, `TrackedPathMtu<N>` stores only the prefix of
+recent successful transmissions. Call `record_sent` after a successful send
+and `observe` on ingress. The send buffer can be reused before feedback arrives.
+Replace the tracker on a route change; packetization and routing remain with the caller.
+
+Caller-owned Neighbor Discovery leases receive trusted-interface Router
+Advertisements and solicited neighbor replies through `observe_interface`.
+`select_route` chooses among live learned routes using caller-supplied gateway
+reachability, longest matching prefix, and router preference. Ingress policy,
+probe scheduling and operating-system integration remain with the caller.
+
 ## Example
 
 ```rust

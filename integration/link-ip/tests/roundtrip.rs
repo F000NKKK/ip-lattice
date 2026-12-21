@@ -394,3 +394,206 @@ fn extended_icmp_pooled_roundtrip() {
     drop(lease);
     assert_eq!(COUNT.with(|count| count.replace(None).unwrap()), 0);
 }
+
+#[test]
+fn pooled_path_mtu_feedback_updates_next_packet_without_allocating() {
+    use ip_lattice::{
+        IpPacketRef,
+        path_mtu::{PathMtu, TrackedPathMtu},
+    };
+    use mem_materia::{Buffer, native::SlabPool};
+    use std::time::{Duration, Instant};
+
+    let local = model::Ipv6Address::new([0x2001, 0xdb8, 1, 0, 0, 0, 0, 1]);
+    let remote = model::Ipv6Address::new([0x2001, 0xdb8, 2, 0, 0, 0, 0, 2]);
+    let router = model::Ipv6Address::new([0x2001, 0xdb8, 1, 0, 0, 0, 0, 254]);
+    let mac_a = MacAddress::new([2; 6]);
+    let mac_b = MacAddress::new([4; 6]);
+    let pool = SlabPool::new(Layout::from_size_align(1536, 64).unwrap(), 2).unwrap();
+    let mut sent = Buffer::new(pool.try_acquire().unwrap());
+    let mut feedback = Buffer::new(pool.try_acquire().unwrap());
+    let sent_base = sent.as_ref().as_ptr();
+    let feedback_base = feedback.as_ref().as_ptr();
+    let mut path = TrackedPathMtu::<4>::new(
+        PathMtu::new(local.into(), remote.into(), 1500).unwrap(),
+        Duration::from_secs(5),
+    );
+    let now = Instant::now();
+    COUNT.with(|count| count.set(Some(0)));
+
+    sent.retain(0..1514).unwrap();
+    let packet =
+        ethernet::encode_header(sent.as_mut(), mac_b, mac_a, &[], ethernet::EtherType::IPV6)
+            .unwrap();
+    let mut outgoing = ipv6::Ipv6PacketMut::encode(packet, 1460, local, remote, 17, 64).unwrap();
+    outgoing.payload_mut().fill(0);
+    outgoing.payload_mut()[..8].copy_from_slice(&[0x91, 0x20, 1, 0xbb, 5, 0xb4, 0xac, 0x72]);
+    feedback.retain(0..110).unwrap();
+    let packet = ethernet::encode_header(
+        feedback.as_mut(),
+        mac_a,
+        mac_b,
+        &[],
+        ethernet::EtherType::IPV6,
+    )
+    .unwrap();
+    let mut incoming = ipv6::Ipv6PacketMut::encode(packet, 56, router, local, 58, 64).unwrap();
+    let icmp = incoming.payload_mut();
+    icmp[8..].copy_from_slice(&outgoing.view().bytes()[..48]);
+    assert!(ipv6::icmp::encode_packet_too_big(icmp, 1280, router, local));
+    let sent = ethernet::EthernetFrame::from_owner(sent)
+        .unwrap_or_else(|_| panic!("valid outgoing Ethernet frame"));
+    let feedback = ethernet::EthernetFrame::from_owner(feedback)
+        .unwrap_or_else(|_| panic!("valid feedback Ethernet frame"));
+
+    let sent_frame = sent.view().unwrap();
+    let feedback_frame = feedback.view().unwrap();
+    let sent_view = sent_frame.encapsulated().unwrap();
+    let feedback_view = feedback_frame.encapsulated().unwrap();
+    let sent_ip = IpPacketRef::parse_v6(sent_view.payload()).unwrap();
+    let received_ip = IpPacketRef::parse_v6(feedback_view.payload()).unwrap();
+    assert_eq!(sent_ip.bytes().as_ptr(), sent_base.wrapping_add(14));
+    assert_eq!(received_ip.bytes().as_ptr(), feedback_base.wrapping_add(14));
+    path.record_sent(&sent_ip, now).unwrap();
+    // The send slot is no longer needed: reuse it before processing feedback.
+    let mut next = sent.into_owner();
+    next.as_mut().fill(0);
+    assert_eq!(
+        path.observe(&received_ip, now + Duration::from_millis(1))
+            .unwrap()
+            .unwrap()
+            .current,
+        1280
+    );
+
+    // Reuse the transmitted slot and size the next IP datagram from the
+    // estimate. A protocol runtime would use the same limit for packetization.
+    let payload_len = usize::try_from(path.current()).unwrap() - 40;
+    next.retain(0..14 + 40 + payload_len).unwrap();
+    let payload =
+        ethernet::encode_header(next.as_mut(), mac_b, mac_a, &[], ethernet::EtherType::IPV6)
+            .unwrap();
+    let packet = ipv6::Ipv6PacketMut::encode(payload, payload_len, local, remote, 17, 64).unwrap();
+    assert_eq!(packet.view().bytes().len(), 1280);
+    assert_eq!(next.as_ref().as_ptr(), sent_base);
+    assert_eq!(feedback.into_owner().as_ref().as_ptr(), feedback_base);
+
+    let allocations = COUNT.with(|count| count.replace(None).unwrap());
+    assert_eq!(allocations, 0);
+}
+
+#[test]
+fn pooled_ndp_feedback_updates_route_and_neighbor_without_allocating() {
+    use ip_lattice::neighbor_discovery::{
+        InterfaceUpdates, NeighborLease, RouteLease, observe_interface,
+    };
+    use ipv6::icmp::ndp::{
+        self, DefaultRouter, MessageFields, RoutePreference, RouterAdvertisement,
+    };
+    use mem_materia::{Buffer, native::SlabPool};
+    use std::{
+        num::NonZeroU16,
+        time::{Duration, Instant},
+    };
+
+    let router = model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+    let local = model::Ipv6Address::new([0xfe80, 0, 0, 0, 0, 0, 0, 2]);
+    let mac_a = MacAddress::new([2, 0, 0, 0, 0, 1]);
+    let mac_b = MacAddress::new([2, 0, 0, 0, 0, 2]);
+    let pool = SlabPool::new(Layout::from_size_align(128, 64).unwrap(), 1).unwrap();
+    let mut slot = pool.try_acquire().unwrap();
+    let base = slot.as_ref().as_ptr();
+    let default_prefix = model::Ipv6Network::new(
+        model::Ipv6Address::new([0; 8]),
+        model::Ipv6PrefixLength::new(0).unwrap(),
+    );
+    let now = Instant::now();
+    let mut routes = [RouteLease::new(router, default_prefix).unwrap()];
+    let mut neighbors = [NeighborLease::new(local, router, Duration::from_secs(30)).unwrap()];
+    neighbors[0].expect_advertisement(now + Duration::from_secs(1));
+
+    COUNT.with(|count| count.set(Some(0)));
+    for (fields, len) in [
+        (
+            MessageFields::RouterAdvertisement(RouterAdvertisement {
+                current_hop_limit: 64,
+                managed: false,
+                other: false,
+                default_router: Some(DefaultRouter {
+                    lifetime: NonZeroU16::new(10).unwrap(),
+                    preference: RoutePreference::High,
+                }),
+                reachable_time: 0,
+                retrans_timer: 0,
+            }),
+            16,
+        ),
+        (
+            MessageFields::NeighborAdvertisement {
+                target: router,
+                router: true,
+                solicited: true,
+                override_flag: true,
+            },
+            32,
+        ),
+    ] {
+        let mut owner = Buffer::new(slot);
+        owner.retain(0..14 + 40 + len).unwrap();
+        let payload =
+            ethernet::encode_header(owner.as_mut(), mac_b, mac_a, &[], ethernet::EtherType::IPV6)
+                .unwrap();
+        let mut outgoing =
+            ipv6::Ipv6PacketMut::encode(payload, len, router, local, 58, 255).unwrap();
+        let message = outgoing.payload_mut();
+        if len == 32 {
+            message[26..32].copy_from_slice(&mac_a.octets());
+            assert!(ndp::encode_link_layer_address(&mut message[24..], true));
+        }
+        assert!(ndp::encode_message(message, fields, router, local));
+        let frame = ethernet::EthernetFrame::from_owner(owner).ok().unwrap();
+        let link = frame.view().unwrap();
+        let inner = link.encapsulated().unwrap();
+        let packet = ipv6::Ipv6PacketRef::parse(inner.payload()).unwrap();
+        assert_eq!(packet.bytes().as_ptr(), base.wrapping_add(14));
+        let expected = match fields {
+            MessageFields::RouterAdvertisement(_) => InterfaceUpdates {
+                routes_changed: 1,
+                neighbor_changed: false,
+            },
+            MessageFields::NeighborAdvertisement { .. } => InterfaceUpdates {
+                routes_changed: 0,
+                neighbor_changed: true,
+            },
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            observe_interface(&packet, now, true, &mut routes, &mut neighbors).unwrap(),
+            expected
+        );
+        let (returned, _) = frame.into_owner().into_parts();
+        assert_eq!(returned.as_ref().as_ptr(), base);
+        drop(returned);
+        slot = pool.try_acquire().unwrap();
+    }
+
+    assert_eq!(
+        routes[0].current(now).unwrap().preference,
+        RoutePreference::High
+    );
+    assert!(routes[0].current(now + Duration::from_secs(10)).is_none());
+    assert_eq!(
+        neighbors[0].current(now).unwrap().ethernet_address,
+        mac_a.octets()
+    );
+    assert!(neighbors[0].current(now).unwrap().reachable);
+    assert!(
+        !neighbors[0]
+            .current(now + Duration::from_secs(30))
+            .unwrap()
+            .reachable
+    );
+    assert_eq!(slot.as_ref().as_ptr(), base);
+    let allocations = COUNT.with(|count| count.replace(None).unwrap());
+    assert_eq!(allocations, 0);
+}

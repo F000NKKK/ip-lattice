@@ -5,6 +5,9 @@ pub use ip_lattice_ipv4 as ipv4;
 pub use ip_lattice_ipv6 as ipv6;
 pub use ip_lattice_model as model;
 
+pub mod neighbor_discovery;
+pub mod path_mtu;
+
 /// Structural errors from version-independent IP packet parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketError {

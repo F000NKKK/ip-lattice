@@ -29,10 +29,24 @@ native packet providers, or async runtime are pulled in.
 | [`ip-lattice-ipv6`](crates/ip-lattice-ipv6/) | Borrowed IPv6 packet view and checked extension traversal |
 
 ICMPv4 and ICMPv6 provide borrowed message views and in-place Echo encoding.
+
+The optional caller-owned `path_mtu::PathMtu` state reduces an IPv4 or IPv6
+estimate after checksum-verified ICMP feedback matches a recent TCP/UDP
+transmission record. This receive path currently requires base headers and
+does not send probes, subscribe to sockets or alter operating-system state.
+Use `TrackedPathMtu<N>` to retain recent transmission prefixes in fixed inline
+storage and reuse the send buffer immediately.
+
 Release 0.1.0 is not published yet.
 Fragment reassembly, IPv6 jumbograms, and network policy are outside this scope.
 A successful IP parse is structural validation, not automatic checksum
 verification. IPv6 extension traversal does not interpret opaque upper layers.
+
+The optional userspace Neighbor Discovery leases refresh or withdraw authorized
+IPv6 routes from Router Advertisements and learn Ethernet neighbors from matched
+solicited replies. The caller owns ingress authorization, probe scheduling and
+the state per interface. This is not a native OS routing table or a full NUD
+engine.
 
 ## Quick Start
 
