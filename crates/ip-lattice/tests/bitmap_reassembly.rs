@@ -216,3 +216,35 @@ fn randomized_partitions_and_arrival_orders_match() {
         assert_eq!(bitmap.complete(), Some(source.as_slice()));
     }
 }
+
+#[test]
+fn randomized_overlaps_are_transactionally_rejected() {
+    use ip_lattice::reassembly::InsertError;
+
+    let mut state = 0x9e37_79b9u32;
+    for _ in 0..256 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let start = (state % 64) as u16;
+        let first = FragmentRange::new(start, 32, true, 1024).unwrap();
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let conflict = FragmentRange::new(start + (state % 4) as u16, 16, true, 1024).unwrap();
+        let mut left = [0; 1024];
+        let mut right = [0; 1024];
+        {
+            let mut list = Assembly::<4>::new(&mut left);
+            let mut bitmap = BitmapAssembly::new(&mut right);
+            list.insert(first, &[1; 32]).unwrap();
+            bitmap.insert(first, &[1; 32]).unwrap();
+            assert!(matches!(list.insert(conflict, &[2; 16]), Err(InsertError::Overlap)));
+            assert!(matches!(bitmap.insert(conflict, &[2; 16]), Err(InsertError::Overlap)));
+            assert!(matches!(list.insert(first, &[3; 32]), Err(InsertError::Discarded)));
+            assert!(matches!(bitmap.insert(first, &[3; 32]), Err(InsertError::Discarded)));
+            assert!(list.complete().is_none());
+            assert!(bitmap.complete().is_none());
+        }
+        let mut expected = [0; 1024];
+        expected[first.bytes()].fill(1);
+        assert_eq!(left, expected);
+        assert_eq!(right, expected);
+    }
+}
