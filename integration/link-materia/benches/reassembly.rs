@@ -150,7 +150,12 @@ fn parallel_reassembly() {
                         let source = [42; 1024];
                         ready.wait();
                         for _ in 0..ITERATIONS {
-                            let mut lease = pool.try_acquire().unwrap();
+                            let mut lease = loop {
+                                if let Some(lease) = pool.try_acquire() {
+                                    break lease;
+                                }
+                                std::hint::spin_loop();
+                            };
                             assemble(black_box(lease.as_mut()), 16, &source);
                         }
                     }));
