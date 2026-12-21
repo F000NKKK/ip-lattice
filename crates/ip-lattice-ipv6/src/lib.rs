@@ -78,6 +78,45 @@ impl<'a> UpperLayerRef<'a> {
     }
 }
 
+/// Borrowed IPv6 fragment metadata and fragmentable bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct FragmentRef<'a> {
+    header: &'a [u8],
+    payload: &'a [u8],
+}
+
+impl<'a> FragmentRef<'a> {
+    /// Protocol immediately following the Fragment header.
+    pub fn next_header(&self) -> u8 {
+        self.header[0]
+    }
+
+    /// Fragment offset in eight-byte units.
+    pub fn offset(&self) -> u16 {
+        u16::from_be_bytes([self.header[2], self.header[3]]) >> 3
+    }
+
+    /// Whether more fragments follow.
+    pub fn more_fragments(&self) -> bool {
+        self.header[3] & 1 != 0
+    }
+
+    /// Identification shared by fragments of the same packet.
+    pub fn identification(&self) -> u32 {
+        u32::from_be_bytes([
+            self.header[4],
+            self.header[5],
+            self.header[6],
+            self.header[7],
+        ])
+    }
+
+    /// Fragmentable bytes in the original storage.
+    pub fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+}
+
 /// Borrowed IPv6 packet; extension headers remain in its base payload.
 #[derive(Debug)]
 pub struct Ipv6PacketRef<'a> {
@@ -205,6 +244,38 @@ impl<'a> Ipv6PacketRef<'a> {
                     });
                 }
                 _ => return Ok(UpperLayerRef { protocol, payload }),
+            }
+        }
+    }
+
+    /// Locates a Fragment header after supported extension headers.
+    ///
+    /// Does not reassemble or validate fragment ranges. Opaque protocols
+    /// terminate traversal, and trailing link padding is excluded.
+    pub fn fragment(&self) -> Result<Option<FragmentRef<'a>>, ExtensionError> {
+        let mut protocol = self.next_header();
+        let mut payload = self.payload();
+        let mut first = true;
+        loop {
+            match protocol {
+                0 | 43 | 60 => {
+                    if protocol == 0 && !first {
+                        return Err(ExtensionError::MisplacedHopByHop);
+                    }
+                    let prefix = payload.get(..2).ok_or(ExtensionError::Truncated)?;
+                    let len = (usize::from(prefix[1]) + 1) * 8;
+                    protocol = prefix[0];
+                    payload = payload.get(len..).ok_or(ExtensionError::Truncated)?;
+                    first = false;
+                }
+                44 => {
+                    let header = payload.get(..8).ok_or(ExtensionError::Truncated)?;
+                    return Ok(Some(FragmentRef {
+                        header,
+                        payload: &payload[8..],
+                    }));
+                }
+                _ => return Ok(None),
             }
         }
     }
@@ -347,6 +418,29 @@ impl<'a> Ipv6PacketMut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fragment_metadata_borrows_declared_payload() {
+        let mut bytes = [0u8; 68];
+        bytes[0] = 0x60;
+        bytes[5] = 24;
+        bytes[6] = 0;
+        bytes[40] = 44;
+        bytes[48..56].copy_from_slice(&[17, 0, 0, 9, 1, 2, 3, 4]);
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        let fragment = packet.fragment().unwrap().unwrap();
+        assert_eq!(fragment.next_header(), 17);
+        assert_eq!(fragment.offset(), 1);
+        assert!(fragment.more_fragments());
+        assert_eq!(fragment.identification(), 0x01020304);
+        assert_eq!(fragment.payload().len(), 8);
+        assert_eq!(fragment.payload().as_ptr(), bytes[56..].as_ptr());
+        bytes[5] = 15;
+        assert!(matches!(
+            Ipv6PacketRef::parse(&bytes).unwrap().fragment(),
+            Err(ExtensionError::Truncated)
+        ));
+    }
 
     #[test]
     fn verified_icmp_preserves_extension_errors_and_effective_addresses() {
