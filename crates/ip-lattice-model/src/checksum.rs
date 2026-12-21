@@ -105,6 +105,9 @@ impl Checksum {
     }
 
     /// Adds the next contiguous logical segment.
+    ///
+    /// Segments must arrive in wire order. An odd trailing byte is retained
+    /// until the next nonempty segment; calling `finish` does not discard it.
     pub fn update(&mut self, mut bytes: &[u8]) {
         if let Some(high) = self.pending {
             let Some((&low, rest)) = bytes.split_first() else {
@@ -124,6 +127,16 @@ impl Checksum {
     }
 
     /// Adds borrowed segments in logical order without concatenating them.
+    ///
+    /// ```
+    /// use ip_lattice_model::checksum::{Checksum, checksum};
+    ///
+    /// let header = [1, 2, 3];
+    /// let payload = [4, 5, 6, 7];
+    /// let mut stream = Checksum::new(0);
+    /// stream.update_segments([header.as_slice(), payload.as_slice()]);
+    /// assert_eq!(stream.finish(), checksum(&[1, 2, 3, 4, 5, 6, 7], 0));
+    /// ```
     pub fn update_segments<'a>(&mut self, segments: impl IntoIterator<Item = &'a [u8]>) {
         for segment in segments {
             self.update(segment);
