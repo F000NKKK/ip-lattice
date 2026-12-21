@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-First release draft (0.1.0).
+## [0.1.0]
+
+Initial release.
 
 ### Added
 
@@ -26,6 +28,8 @@ First release draft (0.1.0).
 
 - Batched Internet checksum calculation and in-place incremental IPv4
   checksum updates for TTL and address edits with a valid original checksum.
+- Streaming checksums across disjoint buffers, preserving odd-byte boundaries.
+- Direct ICMPv6 pseudo-header word summation and explicit verified ICMP accessors.
 - Explicit IPv4/IPv6 parsing entry points for callers with a known envelope
   family, while retaining structural validation.
 
@@ -36,8 +40,9 @@ First release draft (0.1.0).
   Mem Materia 0.5.0 verify that the same slot is returned without allocating,
   including when parsing rejects a frame or packet.
 - Locked release preflight builds all four crate archives and runs the
-  facade Quick Start from the unpacked archives.
+  Rust examples from all four packaged crate READMEs and both root READMEs.
 - Benchmarks distinguish borrowed parsing, checksum verification and the
   complete in-memory Link/IP/ICMP path.
 
+[0.1.0]: https://github.com/F000NKKK/ip-lattice/releases/tag/v.0.1.0
 [Unreleased]: https://github.com/F000NKKK/ip-lattice/commits/main/

@@ -36,7 +36,7 @@ jobs:
       - run: cargo doc --locked --workspace --no-deps
 
   msrv:
-    name: MSRV 1.100 (packaged Quick Start)
+    name: MSRV 1.100 (packaged Quick Starts)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -45,7 +45,7 @@ jobs:
         with:
           toolchain: "1.100"
           components: rustfmt, clippy
-      - name: Verify the locked workspace and packaged Quick Start
+      - name: Verify the locked workspace and packaged Quick Starts
         run: bash scripts/publish.sh --check
       - name: Verify the Link–IP–ICMP buffer round trip
         run: cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml

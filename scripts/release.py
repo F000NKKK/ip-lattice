@@ -108,23 +108,26 @@ def verify_packages(version, scratch):
         mapping[package] = source
         print(f"Verified files in {file.name}", flush=True)
 
-    consumer = scratch / "consumer"
-    (consumer / "src").mkdir(parents=True)
-    (consumer / "Cargo.toml").write_text(
-        "[package]\nname = \"ip-lattice-release-smoke\"\nversion = \"0.0.0\"\nedition = \"2024\"\n"
-        f"[dependencies]\nip-lattice = \"={version}\"\n[patch.crates-io]\n"
-        + "".join(f'{name} = {{ path = {json.dumps(str(path))} }}\n' for name, path in mapping.items()),
-        encoding="utf-8",
-    )
-    readme = (mapping["ip-lattice"] / "README.md").read_text(encoding="utf-8")
-    quick_start = re.search(r"^```rust\r?\n(.*?)^```[ \t]*$", readme, re.M | re.S)
-    if not quick_start:
-        raise ValueError("packaged facade README needs a runnable Rust Quick Start")
-    code = quick_start.group(1)
-    if not re.search(r"\bfn\s+main\s*\(", code):
-        code = f"fn main() {{\n{code}\n}}\n"
-    (consumer / "src" / "main.rs").write_text(code, encoding="utf-8")
-    run("cargo", "run", "--offline", "--target-dir", str(target), cwd=consumer)
+    readmes = [(name, mapping[name] / "README.md") for name in PACKAGES]
+    readmes.extend(("ip-lattice", ROOT / name) for name in ("README.md", "README.ru.md"))
+    for index, (package, path) in enumerate(readmes):
+        consumer = scratch / f"consumer-{index}"
+        (consumer / "src").mkdir(parents=True)
+        (consumer / "Cargo.toml").write_text(
+            "[package]\nname = \"ip-lattice-release-smoke\"\nversion = \"0.0.0\"\nedition = \"2024\"\n"
+            f'[dependencies]\n{package} = {{ version = "={version}", default-features = false }}\n[patch.crates-io]\n'
+            + "".join(f'{name} = {{ path = {json.dumps(str(source))} }}\n' for name, source in mapping.items()),
+            encoding="utf-8",
+        )
+        examples = re.findall(r"^\x60\x60\x60rust\r?\n(.*?)^\x60\x60\x60[ \t]*$", path.read_text(encoding="utf-8"), re.M | re.S)
+        if not examples:
+            raise ValueError(f"{path} needs a runnable Rust Quick Start")
+        for number, code in enumerate(examples, 1):
+            if not re.search(r"\bfn\s+main\s*\(", code):
+                code = f"fn main() {{\n{code}\n}}\n"
+            (consumer / "src" / "main.rs").write_text(code, encoding="utf-8")
+            print(f"Checking {path} example {number}", flush=True)
+            run("cargo", "run", "--offline", "--target-dir", str(target), cwd=consumer)
 
 
 def check_checkout(expected):
@@ -260,7 +263,7 @@ def main():
         if args.publish:
             check_checkout(args.expect)
         version = check_workspace()
-        notes = release_notes(version) if args.publish else None
+        notes = release_notes(version)
         preflight()
         with tempfile.TemporaryDirectory(prefix="ip-lattice-release-") as directory:
             scratch = Path(directory)
