@@ -8,6 +8,10 @@ on:
       - '.github/workflows/fuzz.yml'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   borrowed-packets:
     runs-on: ubuntu-latest
