@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Family-independent borrowed upper-layer views and IPv6 fragment metadata.
+- Bounded caller-buffer IPv4/IPv6 fragment assembly, fixed deadlines, identity tracking and discarded-datagram retention.
+- ECN reconciliation and scatter-gather header reconstruction without recopying assembled payloads.
+- Standard error traits and nested causes for reassembly and upper-layer decoding.
+- Differential bitmap prototype tests, reassembly throughput benchmarks and dedicated fuzz targets.
+
 ### Changed
 
 - Update both Link/IP integration workspaces to published Link Lattice 0.3.0, including the canonical Link Core dependency.
