@@ -135,36 +135,49 @@ fn parallel_reassembly() {
     use std::thread;
 
     const ITERATIONS: usize = 10_000;
+    let mut baseline = 0.0;
     for workers in [1usize, 2, 4, 8, 16] {
         let pool = SlabPool::new(Layout::from_size_align(32768, 64).unwrap(), workers).unwrap();
-        let ready = Barrier::new(workers + 1);
-        let done = Barrier::new(workers + 1);
-        let elapsed = thread::scope(|scope| {
-            for _ in 0..workers {
-                let pool = &pool;
-                let ready = &ready;
-                let done = &done;
-                scope.spawn(move || {
-                    let source = [42; 1024];
-                    ready.wait();
-                    for _ in 0..ITERATIONS {
-                        let mut lease = pool.try_acquire().unwrap();
-                        assemble(black_box(lease.as_mut()), 16, &source);
-                    }
-                    done.wait();
-                });
-            }
-            let start = Instant::now();
-            ready.wait();
-            done.wait();
-            start.elapsed()
-        });
+        let mut samples = [0.0; 7];
+        for sample in &mut samples {
+            let ready = Barrier::new(workers + 1);
+            let done = Barrier::new(workers + 1);
+            let elapsed = thread::scope(|scope| {
+                for _ in 0..workers {
+                    let pool = &pool;
+                    let ready = &ready;
+                    let done = &done;
+                    scope.spawn(move || {
+                        let source = [42; 1024];
+                        ready.wait();
+                        for _ in 0..ITERATIONS {
+                            let mut lease = pool.try_acquire().unwrap();
+                            assemble(black_box(lease.as_mut()), 16, &source);
+                        }
+                        done.wait();
+                    });
+                }
+                let start = Instant::now();
+                ready.wait();
+                done.wait();
+                start.elapsed()
+            });
+            *sample = elapsed.as_secs_f64();
+        }
+        samples.sort_by(f64::total_cmp);
         let packets = (workers * ITERATIONS) as f64;
-        let seconds = elapsed.as_secs_f64();
+        let seconds = samples[3];
+        let rate = packets / seconds;
+        if workers == 1 {
+            baseline = rate;
+        }
+        let speedup = rate / baseline;
         println!(
-            "parallel slab {workers:2} threads {:.2} datagrams/s {:.2} GiB/s",
+            "parallel slab {workers:2} threads {:.2} datagrams/s {:.2} GiB/s speedup {:.2} efficiency {:.2}%",
             packets / seconds,
-            packets * 16384.0 / seconds / 1073741824.0
+            packets * 16384.0 / seconds / 1073741824.0,
+            speedup,
+            100.0 * speedup / workers as f64
         );
     }
 }
@@ -174,34 +187,47 @@ fn parallel_stack_reassembly() {
     use std::thread;
 
     const ITERATIONS: usize = 10_000;
+    let mut baseline = 0.0;
     for workers in [1usize, 2, 4, 8, 16] {
-        let ready = Barrier::new(workers + 1);
-        let done = Barrier::new(workers + 1);
-        let elapsed = thread::scope(|scope| {
-            for _ in 0..workers {
-                let ready = &ready;
-                let done = &done;
-                scope.spawn(move || {
-                    let source = [42; 1024];
-                    let mut buffer = [0; 32768];
-                    ready.wait();
-                    for _ in 0..ITERATIONS {
-                        assemble(black_box(&mut buffer), 16, &source);
-                    }
-                    done.wait();
-                });
-            }
-            let start = Instant::now();
-            ready.wait();
-            done.wait();
-            start.elapsed()
-        });
+        let mut samples = [0.0; 7];
+        for sample in &mut samples {
+            let ready = Barrier::new(workers + 1);
+            let done = Barrier::new(workers + 1);
+            let elapsed = thread::scope(|scope| {
+                for _ in 0..workers {
+                    let ready = &ready;
+                    let done = &done;
+                    scope.spawn(move || {
+                        let source = [42; 1024];
+                        let mut buffer = [0; 32768];
+                        ready.wait();
+                        for _ in 0..ITERATIONS {
+                            assemble(black_box(&mut buffer), 16, &source);
+                        }
+                        done.wait();
+                    });
+                }
+                let start = Instant::now();
+                ready.wait();
+                done.wait();
+                start.elapsed()
+            });
+            *sample = elapsed.as_secs_f64();
+        }
+        samples.sort_by(f64::total_cmp);
         let packets = (workers * ITERATIONS) as f64;
-        let seconds = elapsed.as_secs_f64();
+        let seconds = samples[3];
+        let rate = packets / seconds;
+        if workers == 1 {
+            baseline = rate;
+        }
+        let speedup = rate / baseline;
         println!(
-            "parallel stack {workers:2} threads {:.2} datagrams/s {:.2} GiB/s",
+            "parallel stack {workers:2} threads {:.2} datagrams/s {:.2} GiB/s speedup {:.2} efficiency {:.2}%",
             packets / seconds,
-            packets * 16384.0 / seconds / 1073741824.0
+            packets * 16384.0 / seconds / 1073741824.0,
+            speedup,
+            100.0 * speedup / workers as f64
         );
     }
 }
