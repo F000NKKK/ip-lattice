@@ -92,3 +92,25 @@ fn bitmap_word_mask(start: usize, end: usize, word: usize) -> u64 {
     let high = (end - base).min(64);
     (u64::MAX << low) & (u64::MAX >> (64 - high))
 }
+
+impl<'a> super::PayloadAssembly<'a> for BitmapAssembly<'a> {
+    fn insert(&mut self, range: FragmentRange, payload: &[u8]) -> Result<(), InsertError> {
+        BitmapAssembly::insert(self, range, payload)
+    }
+
+    fn complete(&self) -> Option<&[u8]> {
+        BitmapAssembly::complete(self)
+    }
+
+    fn is_discarded(&self) -> bool {
+        BitmapAssembly::is_discarded(self)
+    }
+
+    fn discard(&mut self) {
+        self.discarded = true;
+    }
+
+    fn into_buffer(self) -> &'a mut [u8] {
+        BitmapAssembly::into_buffer(self)
+    }
+}
