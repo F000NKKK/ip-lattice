@@ -431,7 +431,32 @@ fn icmpv6_pseudo_header_comparison() {
     }
 }
 
+fn reassembly_throughput() {
+    use ip_lattice::reassembly::{Assembly, FragmentRange};
+
+    let source = [42u8; 1024];
+    let mut buffer = [0u8; 32768];
+    for count in [2usize, 4, 8, 16, 32] {
+        let size = count * source.len();
+        for reverse in [false, true] {
+            let order = if reverse { "reverse" } else { "forward" };
+            measure(&format!("reassembly {count} {order}"), size, || {
+                let mut assembly = Assembly::<32>::new(black_box(&mut buffer));
+                for index in 0..count {
+                    let index = if reverse { count - 1 - index } else { index };
+                    let range =
+                        FragmentRange::new((index * 128) as u16, 1024, index + 1 < count, size)
+                            .unwrap();
+                    assembly.insert(range, black_box(&source)).unwrap();
+                }
+                black_box(assembly.complete().unwrap());
+            });
+        }
+    }
+}
+
 fn main() {
+    reassembly_throughput();
     icmpv6_pseudo_header_comparison();
     icmp_extension_throughput();
     ndp_throughput();
