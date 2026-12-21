@@ -192,6 +192,75 @@ pub mod reassembly {
         },
     }
 
+    /// A fragment decoded directly from a validated IP packet.
+    #[derive(Debug, Clone, Copy)]
+    pub struct DatagramFragment<'a> {
+        /// Wire identity of the datagram.
+        pub key: DatagramKey,
+        /// Validated fragment range.
+        pub range: FragmentRange,
+        /// Original fragment payload.
+        pub payload: &'a [u8],
+    }
+
+    /// Failure to decode fragment metadata.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FragmentError {
+        /// IPv6 extension traversal failed.
+        Extension(super::ipv6::ExtensionError),
+        /// Fragment range is invalid.
+        Range(RangeError),
+    }
+
+    impl<'a> DatagramFragment<'a> {
+        /// Extracts fragment identity and bytes without copying.
+        ///
+        /// Unfragmented packets return None. Header checksums and routing
+        /// context must be validated separately by the caller.
+        pub fn from_packet(
+            packet: &super::IpPacketRef<'a>,
+            limit: usize,
+        ) -> Result<Option<Self>, FragmentError> {
+            let (key, offset, more, payload) = match packet {
+                super::IpPacketRef::V4(packet) => {
+                    if !packet.is_fragmented() {
+                        return Ok(None);
+                    }
+                    (
+                        DatagramKey::V4 {
+                            source: packet.source(),
+                            destination: packet.destination(),
+                            protocol: packet.protocol(),
+                            identification: packet.identification(),
+                        },
+                        packet.fragment_offset(),
+                        packet.more_fragments(),
+                        packet.payload(),
+                    )
+                }
+                super::IpPacketRef::V6(packet) => {
+                    let Some(fragment) = packet.fragment().map_err(FragmentError::Extension)?
+                    else {
+                        return Ok(None);
+                    };
+                    (
+                        DatagramKey::V6 {
+                            source: packet.source(),
+                            destination: packet.destination(),
+                            identification: fragment.identification(),
+                        },
+                        fragment.offset(),
+                        fragment.more_fragments(),
+                        fragment.payload(),
+                    )
+                }
+            };
+            let range = FragmentRange::new(offset, payload.len(), more, limit.min(65535))
+                .map_err(FragmentError::Range)?;
+            Ok(Some(Self { key, range, payload }))
+        }
+    }
+
     /// A single bounded assembly with an immutable identity and deadline.
     ///
     /// Times are caller-supplied monotonic ticks in the same units.
@@ -245,6 +314,15 @@ pub mod reassembly {
             self.assembly
                 .insert(range, payload)
                 .map_err(TimedError::Insert)
+        }
+
+        /// Inserts a decoded fragment without manually pairing metadata and bytes.
+        pub fn insert_fragment(
+            &mut self,
+            now: u64,
+            fragment: DatagramFragment<'_>,
+        ) -> Result<(), TimedError> {
+            self.insert(fragment.key, now, fragment.range, fragment.payload)
         }
 
         /// Returns a complete payload only before expiry.
