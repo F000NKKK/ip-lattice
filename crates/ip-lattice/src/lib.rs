@@ -798,6 +798,38 @@ pub mod reassembly {
         }
 
         #[test]
+        fn conflicting_ecn_discards_without_copying() {
+            let mut first = [0u8; 56];
+            first[0] = 0x60;
+            first[5] = 16;
+            first[6] = 44;
+            first[40] = 17;
+            first[43] = 1;
+            first[48..].fill(42);
+            let mut last = first;
+            last[1] = 0x20;
+            last[43] = 8;
+            last[48..].fill(77);
+            let first = super::super::IpPacketRef::parse(&first).unwrap();
+            let last = super::super::IpPacketRef::parse(&last).unwrap();
+            let first = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+            let last = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+            let mut buffer = [99; 16];
+            let mut assembly = TimedAssembly::<2>::new(first.key(), 100, &mut buffer);
+            assembly.insert_fragment(1, first).unwrap();
+            assert_eq!(
+                assembly.insert_fragment(2, last),
+                Err(TimedError::EcnConflict)
+            );
+            assert!(assembly.is_discarded());
+            assert!(assembly.complete(2).is_none());
+            assert_eq!(assembly.resolved_ecn(), None);
+            let buffer = assembly.into_buffer();
+            assert_eq!(&buffer[..8], &[42; 8]);
+            assert_eq!(&buffer[8..], &[99; 8]);
+        }
+
+        #[test]
         fn offset_zero_fragment_supplies_authoritative_protocol() {
             let mut last = [0u8; 56];
             last[0] = 0x60;
