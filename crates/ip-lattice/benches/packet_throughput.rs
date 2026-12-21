@@ -561,12 +561,26 @@ fn bitmap_reassembly_comparison() {
             black_box(assembly.complete().unwrap());
         });
         measure(&format!("bitmap prototype {count}"), size, || {
-            let mut occupied = [0u64; 64];
+            let mut occupied = [0u64; 128];
+            let mut final_len = None;
+            let mut max_end = 0;
             let mut received = 0;
             let buffer = black_box(&mut buffer);
             for index in (0..count).rev() {
-                let range = black_box(ranges[index]).bytes();
-                let blocks = range.start / 8..range.end / 8;
+                let fragment = black_box(ranges[index]);
+                let range = fragment.bytes();
+                assert!(range.end <= buffer.len());
+                if let Some(end) = final_len {
+                    assert!(range.end <= end);
+                    assert!(!fragment.more_fragments() || range.end < end);
+                }
+                if !fragment.more_fragments() {
+                    assert!(final_len.is_none_or(|end| end == range.end));
+                    assert!(max_end <= range.end);
+                    final_len = Some(range.end);
+                }
+                max_end = max_end.max(range.end);
+                let blocks = range.start / 8..range.end.div_ceil(8);
                 let words = blocks.start / 64..=(blocks.end - 1) / 64;
                 for word in words.clone() {
                     let mask = bitmap_word_mask(blocks.start, blocks.end, word);
@@ -578,8 +592,8 @@ fn bitmap_reassembly_comparison() {
                 received += range.len();
                 buffer[range].copy_from_slice(black_box(&source));
             }
-            assert_eq!(received, size);
-            black_box(&buffer[..size]);
+            assert_eq!(final_len, Some(received));
+            black_box(&buffer[..received]);
         });
     }
 }
