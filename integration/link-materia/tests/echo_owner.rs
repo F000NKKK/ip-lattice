@@ -321,3 +321,56 @@ fn ethernet_ipv4_fragments_reassemble_in_materia_slot() {
     drop(lease);
     assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
 }
+
+#[test]
+fn qinq_ipv6_fragments_reassemble_in_materia_slot() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{DatagramFragment, TimedAssembly};
+
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    let mut first = [0u8; 78];
+    first[12..22].copy_from_slice(&[0x88, 0xa8, 0, 17, 0x81, 0, 0, 42, 0x86, 0xdd]);
+    first[22] = 0x60;
+    first[27] = 16;
+    first[28] = 44;
+    first[62] = 17;
+    first[65] = 1;
+    first[70..].fill(42);
+    let mut last = first;
+    last[65] = 8;
+    last[70..].fill(77);
+    let mut header = [0; 40];
+
+    COUNT.with(|count| count.set(Some(0)));
+    let mut first = EthernetFrame::from_owner(first).ok().unwrap();
+    let mut last = EthernetFrame::from_owner(last).ok().unwrap();
+    let mut first_view = first.view_mut().unwrap();
+    let mut last_view = last.view_mut().unwrap();
+    let first_inner = first_view.encapsulated_mut_bounded(2).unwrap();
+    let last_inner = last_view.encapsulated_mut_bounded(2).unwrap();
+    assert_eq!(first_inner.ether_type(), EtherType::IPV6);
+    assert_eq!(last_inner.ether_type(), EtherType::IPV6);
+    let first_bytes = first_inner.into_payload();
+    let last_bytes = last_inner.into_payload();
+    let first = IpPacketRef::parse(&first_bytes).unwrap();
+    let last = IpPacketRef::parse(&last_bytes).unwrap();
+    let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+    let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+    {
+        let mut assembly = TimedAssembly::<2>::new(a.key(), 100, lease.as_mut());
+        assembly.insert_fragment(1, b).unwrap();
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut header).unwrap();
+        assert_eq!(packet.payload.as_ptr(), base);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header.len(), 40);
+        assert_eq!(packet.header[4..6], [0, 16]);
+        assert_eq!(packet.header[6], 17);
+    }
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    drop(lease);
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+}
