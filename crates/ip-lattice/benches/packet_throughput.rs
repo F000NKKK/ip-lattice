@@ -535,6 +535,75 @@ fn decoded_ipv4_reassembly_throughput() {
     }
 }
 
+struct BitmapAssembly<'a> {
+    buffer: &'a mut [u8],
+    occupied: [u64; 128],
+    final_len: Option<usize>,
+    max_end: usize,
+    received: usize,
+    discarded: bool,
+}
+
+impl<'a> BitmapAssembly<'a> {
+    fn new(buffer: &'a mut [u8]) -> Self {
+        Self {
+            buffer,
+            occupied: [0; 128],
+            final_len: None,
+            max_end: 0,
+            received: 0,
+            discarded: false,
+        }
+    }
+
+    fn insert(
+        &mut self,
+        fragment: ip_lattice::reassembly::FragmentRange,
+        payload: &[u8],
+    ) -> Result<(), ip_lattice::reassembly::InsertError> {
+        use ip_lattice::reassembly::InsertError;
+        if self.discarded {
+            return Err(InsertError::Discarded);
+        }
+        let range = fragment.bytes();
+        if range.end > self.buffer.len().min(65536) || range.len() != payload.len() {
+            return Err(InsertError::Buffer);
+        }
+        if self.final_len.is_some_and(|end| {
+            range.end > end || (fragment.more_fragments() && range.end >= end)
+                || (!fragment.more_fragments() && range.end != end)
+        }) || (!fragment.more_fragments() && self.max_end >= range.end && self.received != 0)
+        {
+            self.discarded = true;
+            return Err(InsertError::FinalLength);
+        }
+        let start = range.start / 8;
+        let end = range.end.div_ceil(8);
+        let words = start / 64..=(end - 1) / 64;
+        for word in words.clone() {
+            if self.occupied[word] & bitmap_word_mask(start, end, word) != 0 {
+                self.discarded = true;
+                return Err(InsertError::Overlap);
+            }
+        }
+        for word in words {
+            self.occupied[word] |= bitmap_word_mask(start, end, word);
+        }
+        if !fragment.more_fragments() {
+            self.final_len = Some(range.end);
+        }
+        self.max_end = self.max_end.max(range.end);
+        self.received += range.len();
+        self.buffer[range].copy_from_slice(payload);
+        Ok(())
+    }
+
+    fn complete(&self) -> Option<&[u8]> {
+        let end = self.final_len?;
+        (!self.discarded && self.received == end).then(|| &self.buffer[..end])
+    }
+}
+
 fn bitmap_word_mask(start: usize, end: usize, word: usize) -> u64 {
     let base = word * 64;
     let low = start.saturating_sub(base);
@@ -561,39 +630,11 @@ fn bitmap_reassembly_comparison() {
             black_box(assembly.complete().unwrap());
         });
         measure(&format!("bitmap prototype {count}"), size, || {
-            let mut occupied = [0u64; 128];
-            let mut final_len = None;
-            let mut max_end = 0;
-            let mut received = 0;
-            let buffer = black_box(&mut buffer);
+            let mut assembly = BitmapAssembly::new(black_box(&mut buffer));
             for index in (0..count).rev() {
-                let fragment = black_box(ranges[index]);
-                let range = fragment.bytes();
-                assert!(range.end <= buffer.len());
-                if let Some(end) = final_len {
-                    assert!(range.end <= end);
-                    assert!(!fragment.more_fragments() || range.end < end);
-                }
-                if !fragment.more_fragments() {
-                    assert!(final_len.is_none_or(|end| end == range.end));
-                    assert!(max_end <= range.end);
-                    final_len = Some(range.end);
-                }
-                max_end = max_end.max(range.end);
-                let blocks = range.start / 8..range.end.div_ceil(8);
-                let words = blocks.start / 64..=(blocks.end - 1) / 64;
-                for word in words.clone() {
-                    let mask = bitmap_word_mask(blocks.start, blocks.end, word);
-                    assert_eq!(occupied[word] & mask, 0);
-                }
-                for word in words {
-                    occupied[word] |= bitmap_word_mask(blocks.start, blocks.end, word);
-                }
-                received += range.len();
-                buffer[range].copy_from_slice(black_box(&source));
+                assembly.insert(black_box(ranges[index]), black_box(&source)).unwrap();
             }
-            assert_eq!(final_len, Some(received));
-            black_box(&buffer[..received]);
+            black_box(assembly.complete().unwrap());
         });
     }
 }
