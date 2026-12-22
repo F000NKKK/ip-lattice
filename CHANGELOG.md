@@ -8,7 +8,10 @@
 - Bounded caller-buffer IPv4/IPv6 fragment assembly, fixed deadlines, identity tracking and discarded-datagram retention.
 - ECN reconciliation and scatter-gather header reconstruction without recopying assembled payloads.
 - Standard error traits and nested causes for reassembly and upper-layer decoding.
-- Differential bitmap prototype tests, reassembly throughput benchmarks and dedicated fuzz targets.
+- Interchangeable range-list, bitmap and compact coalesced-run payload assemblies, including timed assemblies and bounded reassembly tables.
+- Compact assembly capacity counts disjoint coverage runs rather than individual fragments; contiguous fragments reuse one slot.
+- Differential reassembly fuzzing and exhaustive six-fragment arrival-order regression tests.
+- Reassembly comparisons against smoltcp Assembler, including ordered, reverse, interleaved, parallel and compact-capacity scenarios.
 
 ### Changed
 
@@ -18,6 +21,8 @@
 ### Validation
 
 - Both locked integration suites pass with Link Lattice 0.3.0.
+- Compact reassembly integration coverage checks original Mem Materia slot ownership across Ethernet IPv4 and QinQ IPv6 paths.
+- Benchmark comparisons measure in-memory datagram assembly, not network throughput; smoltcp Assembler does not implement all of the strict validation performed by IP Lattice.
 
 ## [0.1.0]
 
