@@ -41,6 +41,11 @@ The development branch adds bounded caller-owned IPv4/IPv6 fragment reassembly.
 Accepted payloads are copied once into their final positions; reconstructed
 headers and payloads are returned as separate borrowed slices. IPv6 jumbograms
 and network policy remain outside this scope.
+
+Three interchangeable coverage representations are available: `Assembly<N>`
+tracks fragment ranges, `CompactAssembly<N>` coalesces adjacent ranges, and
+`BitmapAssembly` uses caller-provided bitmap storage. Timed assemblies and
+bounded tables retain datagram identity and enforce fixed deadlines.
 A successful IP parse is structural validation, not automatic checksum
 verification. IPv6 extension traversal does not interpret opaque upper layers.
 
@@ -102,6 +107,7 @@ Reproduce the integration tests and software-only throughput measurements:
 cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
 cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
 cargo bench --manifest-path integration/link-materia/Cargo.toml --bench reassembly
+cargo run --release --locked --manifest-path benchmarks/reassembly-comparison/Cargo.toml
 cargo bench -p ip-lattice --bench packet_throughput
 cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline
 ```
