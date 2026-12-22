@@ -85,7 +85,84 @@ fn report_metadata() {
     println!("Lattice state includes a borrowed buffer descriptor; smoltcp tracker does not.");
 }
 
+fn parallel_measure(
+    data: &[u8],
+    order: &[usize],
+    chunk: usize,
+    workers: usize,
+    run: impl Fn(&mut [u8], &[u8], &[usize], usize) + Sync,
+) -> f64 {
+    use std::sync::Barrier;
+    let ready = Barrier::new(workers + 1);
+    let start_gate = Barrier::new(workers + 1);
+    let iterations = 10_000;
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let (ready, start_gate, run) = (&ready, &start_gate, &run);
+            handles.push(scope.spawn(move || {
+                let mut buffer = vec![0; data.len()];
+                for _ in 0..1000 {
+                    run(black_box(&mut buffer), black_box(data), black_box(order), chunk);
+                }
+                ready.wait();
+                start_gate.wait();
+                for _ in 0..iterations {
+                    run(black_box(&mut buffer), black_box(data), black_box(order), chunk);
+                }
+                buffer
+            }));
+        }
+        ready.wait();
+        let start = Instant::now();
+        start_gate.wait();
+        let buffers: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let elapsed = start.elapsed().as_secs_f64();
+        for buffer in buffers {
+            assert_eq!(buffer, data);
+        }
+        workers as f64 * iterations as f64 / elapsed
+    })
+}
+
+fn benchmark_parallel() {
+    println!("Parallel reassembly: median Mdatagrams/s; independent caller buffers");
+    for chunk in [8, 1024] {
+        let count = 16;
+        let data: Vec<u8> = (0..count * chunk).map(|i| (i * 37 + i / chunk) as u8).collect();
+        let order: Vec<_> = (0..count).step_by(2).chain((1..count).step_by(2)).collect();
+        let mut baseline = [0.0; 3];
+        for workers in [1, 2, 4, 8, 16] {
+            let mut samples = [[0.0; 6]; 3];
+            for (round, permutation) in [
+                [0, 1, 2], [1, 2, 0], [2, 0, 1],
+                [2, 1, 0], [1, 0, 2], [0, 2, 1],
+            ].into_iter().enumerate() {
+                for library in permutation {
+                    samples[library][round] = match library {
+                        0 => parallel_measure(&data, &order, chunk, workers, range_list),
+                        1 => parallel_measure(&data, &order, chunk, workers, bitmap),
+                        2 => parallel_measure(&data, &order, chunk, workers, smoltcp_ranges),
+                        _ => unreachable!(),
+                    } / 1e6;
+                }
+            }
+            let medians = samples.map(|mut row| {
+                row.sort_by(f64::total_cmp);
+                (row[2] + row[3]) / 2.0
+            });
+            if workers == 1 {
+                baseline = medians;
+            }
+            let speedup: [f64; 3] = std::array::from_fn(|i| medians[i] / baseline[i]);
+            let efficiency = speedup.map(|s| s * 100.0 / workers as f64);
+            println!("chunk={chunk} workers={workers} rate={medians:.3?} speedup={speedup:.2?} efficiency_pct={efficiency:.2?}");
+        }
+    }
+}
+
 fn main() {
+    benchmark_parallel();
     report_metadata();
     println!("Valid fragment assembly, ns/datagram; median of six rounds");
     println!("chunk bytes\tfragments\torder\trange-list\tbitmap\tsmoltcp adapter");
