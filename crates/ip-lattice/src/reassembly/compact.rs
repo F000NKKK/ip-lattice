@@ -203,6 +203,32 @@ mod tests {
     }
 
     #[test]
+    fn every_order_of_six_fragments_preserves_coverage() {
+        fn visit(order: &mut [u16; 6], depth: usize) {
+            if depth == order.len() {
+                let mut buffer = [0; 48];
+                let mut assembly = CompactAssembly::<3>::new(&mut buffer);
+                for (index, &offset) in order.iter().enumerate() {
+                    let range = FragmentRange::new(offset, 8, offset != 5, 48).unwrap();
+                    assembly.insert(range, &[offset as u8; 8]).unwrap();
+                    assert_eq!(assembly.complete().is_some(), index == 5);
+                }
+                for (offset, chunk) in assembly.complete().unwrap().chunks_exact(8).enumerate() {
+                    assert_eq!(chunk, &[offset as u8; 8]);
+                }
+                return;
+            }
+            for index in depth..order.len() {
+                order.swap(depth, index);
+                visit(order, depth + 1);
+                order.swap(depth, index);
+            }
+        }
+
+        visit(&mut [0, 1, 2, 3, 4, 5], 0);
+    }
+
+    #[test]
     fn zero_capacity_never_writes() {
         let mut buffer = [99; 8];
         let mut assembly = CompactAssembly::<0>::new(&mut buffer);
