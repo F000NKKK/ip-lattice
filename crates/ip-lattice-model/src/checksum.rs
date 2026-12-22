@@ -325,6 +325,64 @@ pub fn replace_word(checksum: u16, old: u16, new: u16) -> u16 {
 mod tests {
     use super::*;
 
+    #[cfg(all(
+        not(miri),
+        any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        )
+    ))]
+    #[test]
+    fn every_supported_kernel_matches_portable_reference() {
+        use hardware::{Capability, features};
+        let available = features();
+        type Kernel = fn(&[u8], u64) -> u16;
+        #[cfg(target_arch = "x86_64")]
+        let kernels: &[(Capability, Kernel)] = &[
+            (Capability::SSE2, x86::checksum_sse2),
+            (Capability::AVX2, x86::checksum_avx2),
+            (Capability::AVX512F, x86::checksum_avx512),
+        ];
+        #[cfg(target_arch = "aarch64")]
+        let kernels: &[(Capability, Kernel)] = &[(Capability::NEON, arm::checksum_neon)];
+
+        let mut data = vec![0; 65599];
+        let mut state = 0x1234_5678u32;
+        for pattern in 0..4 {
+            for byte in &mut data {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                *byte = match pattern {
+                    0 => 0,
+                    1 => 0xff,
+                    2 => state as u8,
+                    _ => 0x80,
+                };
+            }
+            for &(required, kernel) in kernels {
+                if !available.contains(required) {
+                    continue;
+                }
+                for offset in [0, 1, 15, 31, 63] {
+                    for length in [
+                        0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129,
+                        4095, 4096, 4097, 8191, 8192, 8193, 16383, 16384, 16385, 65535,
+                    ] {
+                        let bytes = &data[offset..offset + length];
+                        for initial in [0, 1, 0xffff, u64::MAX - 1, u64::MAX] {
+                            assert_eq!(
+                                kernel(bytes, initial),
+                                checksum_scalar(bytes, initial),
+                                "{required:?}, pattern={pattern}, offset={offset}, length={length}, initial={initial}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn scalar_reference_matches_dispatch_across_alignment_and_lengths() {
         let mut data = [0; 4128];
