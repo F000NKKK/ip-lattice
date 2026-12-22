@@ -26,6 +26,8 @@ jobs:
         run: cargo test -p ip-lattice --test allocations --release
       - name: Verify cross-layer allocation regression
         run: cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
+      - name: Resolve external comparison dependencies
+        run: cargo generate-lockfile --manifest-path benchmarks/comparison/Cargo.toml
       - name: Verify external comparison contracts
         run: cargo test --release --locked --manifest-path benchmarks/comparison/Cargo.toml
       - name: Verify reassembly integration
@@ -41,13 +43,16 @@ jobs:
           {
             rustc -Vv
             lscpu
+            cargo test --release -p ip-lattice-model benchmark_checksum_kernels -- --ignored --nocapture || exit $?
+            cargo test --release -p ip-lattice-model benchmark_checksum_parallel -- --ignored --nocapture || exit $?
+            cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml --bin raw_checksum || exit $?
             cargo run --release --locked --manifest-path integration/link-ip/Cargo.toml --example throughput || exit $?
             cargo run --release --locked --manifest-path integration/link-ip/Cargo.toml --example verify_cost || exit $?
             cargo bench -p ip-lattice --bench packet_throughput || exit $?
             cargo bench -p ip-lattice --bench comparison || exit $?
             cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline || exit $?
             cargo bench --locked --manifest-path integration/link-materia/Cargo.toml --bench reassembly || exit $?
-            cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml || exit $?
+            cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml --bin ip-lattice-comparison || exit $?
             cargo run --release --locked --manifest-path benchmarks/reassembly-comparison/Cargo.toml || exit $?
           } 2>&1 | tee performance.txt
       - uses: actions/upload-artifact@v4
@@ -56,5 +61,6 @@ jobs:
           name: ip-throughput-${{ github.sha }}
           path: |
             performance.txt
+            benchmarks/comparison/Cargo.lock
             benchmarks/reassembly-comparison/Cargo.lock
           if-no-files-found: warn
