@@ -64,7 +64,7 @@ Advertisement и запоминать Ethernet-адрес соседа по ож
 cargo add ip-lattice --git https://github.com/F000NKKK/ip-lattice.git
 ```
 
-Для релиза 0.1.0 используйте `cargo add ip-lattice@0.1.0`.
+Для релиза 0.2.0 используйте `cargo add ip-lattice@0.2.0`.
 
 Сохраните пример в `src/main.rs` и выполните `cargo run`:
 
@@ -111,7 +111,7 @@ fn main() {
 cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
 cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
 cargo bench --manifest-path integration/link-materia/Cargo.toml --bench reassembly
-cargo run --release --locked --manifest-path benchmarks/reassembly-comparison/Cargo.toml
+cargo run --release --manifest-path benchmarks/reassembly-comparison/Cargo.toml
 cargo bench -p ip-lattice --bench packet_throughput
 cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline
 ```

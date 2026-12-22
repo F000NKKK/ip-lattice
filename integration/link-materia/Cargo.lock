@@ -19,7 +19,7 @@ checksum = "0cfc7ba6bf5d525ceca755cbb8d340625e65e155eaf47ca0f8da9c4ed510bccb"
 
 [[package]]
 name = "ip-lattice"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ip-lattice-ipv4",
  "ip-lattice-ipv6",
@@ -28,14 +28,14 @@ dependencies = [
 
 [[package]]
 name = "ip-lattice-ipv4"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ip-lattice-model",
 ]
 
 [[package]]
 name = "ip-lattice-ipv6"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ip-lattice-model",
 ]
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "ip-lattice-model"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "link-lattice"

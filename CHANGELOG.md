@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
 - Family-independent borrowed upper-layer views and IPv6 fragment metadata.
@@ -66,5 +68,6 @@ Initial release.
 - Benchmarks distinguish borrowed parsing, checksum verification and the
   complete in-memory Link/IP/ICMP path.
 
+[0.2.0]: https://github.com/F000NKKK/ip-lattice/releases/tag/v.0.2.0
 [0.1.0]: https://github.com/F000NKKK/ip-lattice/releases/tag/v.0.1.0
 [Unreleased]: https://github.com/F000NKKK/ip-lattice/commits/main/

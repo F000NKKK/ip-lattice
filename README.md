@@ -63,7 +63,7 @@ Rust 1.100 or later (edition 2024). To try the development branch:
 cargo add ip-lattice --git https://github.com/F000NKKK/ip-lattice.git
 ```
 
-For the 0.1.0 release, use `cargo add ip-lattice@0.1.0` instead.
+For the 0.2.0 release, use `cargo add ip-lattice@0.2.0` instead.
 
 Put this example in `src/main.rs` and run `cargo run`:
 
@@ -107,7 +107,7 @@ Reproduce the integration tests and software-only throughput measurements:
 cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
 cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
 cargo bench --manifest-path integration/link-materia/Cargo.toml --bench reassembly
-cargo run --release --locked --manifest-path benchmarks/reassembly-comparison/Cargo.toml
+cargo run --release --manifest-path benchmarks/reassembly-comparison/Cargo.toml
 cargo bench -p ip-lattice --bench packet_throughput
 cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline
 ```
