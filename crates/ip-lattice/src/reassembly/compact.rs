@@ -40,7 +40,15 @@ impl<'a, const N: usize> CompactAssembly<'a, N> {
             self.discarded = true;
             return Err(InsertError::FinalLength);
         }
-        let pos = self.runs[..self.used].partition_point(|run| run.0 < start);
+        // Ordered traffic normally extends the last run; reverse traffic
+        // normally extends the first. Search only for interior insertions.
+        let pos = if self.used == 0 || self.runs[self.used - 1].0 < start {
+            self.used
+        } else if start <= self.runs[0].0 {
+            0
+        } else {
+            self.runs[..self.used].partition_point(|run| run.0 < start)
+        };
         if (pos > 0 && self.runs[pos - 1].1 > start)
             || (pos < self.used && self.runs[pos].0 < end)
         {
