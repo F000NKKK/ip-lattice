@@ -318,7 +318,79 @@ fn benchmark_checksums() {
     }
 }
 
+fn parallel_measure<A: Send>(
+    buffers: &[Vec<u8>],
+    workers: usize,
+    parser: impl for<'a> Fn(&'a [u8]) -> Fields<'a, A> + Sync,
+) -> f64 {
+    let iterations = 500_000;
+    let ready_gate = std::sync::Barrier::new(workers + 1);
+    let start_gate = std::sync::Barrier::new(workers + 1);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        let ready = &ready_gate;
+        let gate = &start_gate;
+        let parse = &parser;
+        for worker in 0..workers {
+            handles.push(scope.spawn(move || {
+                let input = &buffers[worker * 256..(worker + 1) * 256];
+                run_batch(input, 100_000, parse);
+                ready.wait();
+                gate.wait();
+                run_batch(input, iterations, parse);
+            }));
+        }
+        ready_gate.wait();
+        let start = Instant::now();
+        gate.wait();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        (workers as f64 * f64::from(iterations)) / start.elapsed().as_secs_f64()
+    })
+}
+
+fn benchmark_parallel() {
+    println!("Parallel borrowed decoding, Mpacket/s; median [min–max]");
+    println!("IP\tbytes\tworkers\tIP Lattice\tetherparse\tpnet_packet");
+    for v6 in [false, true] {
+        for size in [64, 1500, 9000] {
+            let buffers = corpus(v6, size, 4096);
+            for workers in [1, 2, 4, 8, 16] {
+                let mut samples = [[0.0; 6]; 3];
+                for (round, order) in [
+                    [0, 1, 2],
+                    [1, 2, 0],
+                    [2, 0, 1],
+                    [2, 1, 0],
+                    [1, 0, 2],
+                    [0, 2, 1],
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    for library in order {
+                        samples[library][round] = match (v6, library) {
+                            (false, 0) => parallel_measure(&buffers, workers, lattice4),
+                            (false, 1) => parallel_measure(&buffers, workers, ether4),
+                            (false, 2) => parallel_measure(&buffers, workers, pnet4),
+                            (true, 0) => parallel_measure(&buffers, workers, lattice6),
+                            (true, 1) => parallel_measure(&buffers, workers, ether6),
+                            (true, 2) => parallel_measure(&buffers, workers, pnet6),
+                            _ => unreachable!(),
+                        } / 1e6;
+                    }
+                }
+                let [lattice, ether, pnet] = samples.each_mut().map(summarize);
+                let version = if v6 { 6 } else { 4 };
+                println!("IPv{version}\t{size}\t{workers}\t{lattice}\t{ether}\t{pnet}");
+            }
+        }
+    }
+}
+
 fn main() {
+    benchmark_parallel();
     benchmark_checksums();
     println!("Median [min–max], ns/packet; six order permutations");
     println!("IP\tbytes\tbuffers\tpadded\tIP Lattice\tetherparse\tpnet_packet");
