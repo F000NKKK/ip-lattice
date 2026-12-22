@@ -4,15 +4,17 @@
 mod bitmap;
 
 use bitmap::BitmapAssembly;
-use ip_lattice::reassembly::{Assembly, FragmentRange};
+use ip_lattice::reassembly::{Assembly, CompactAssembly, FragmentRange};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let mut left = [0u8; 512];
     let mut right = [0u8; 512];
+    let mut compact_buffer = [0u8; 512];
     {
         let mut list = Assembly::<64>::new(&mut left);
         let mut bitmap = BitmapAssembly::new(&mut right);
+        let mut compact = CompactAssembly::<64>::new(&mut compact_buffer);
         for chunk in data.chunks_exact(4).take(64) {
             let offset = u16::from(chunk[0] % 64);
             let more = chunk[1] & 1 != 0;
@@ -27,11 +29,16 @@ fuzz_target!(|data: &[u8]| {
             let payload = [chunk[3]; 64];
             let a = list.insert(range, &payload[..len]);
             let b = bitmap.insert(range, &payload[..len]);
+            let c = compact.insert(range, &payload[..len]);
             assert_eq!(a.is_ok(), b.is_ok());
+            assert_eq!(a.is_ok(), c.is_ok());
+            assert_eq!(list.is_discarded(), compact.is_discarded());
+            assert_eq!(list.complete(), compact.complete());
             assert_eq!(list.complete(), bitmap.complete());
         }
     }
     assert_eq!(left, right);
+    assert_eq!(left, compact_buffer);
 
     use ip_lattice::IpPacketRef;
     use ip_lattice::reassembly::{DatagramFragment, TimedAssembly};
