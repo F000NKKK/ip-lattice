@@ -41,6 +41,12 @@ ICMPv4 и ICMPv6 разбираются без копирования; Echo ко
 в память вызывающего кода. Полезная нагрузка копируется один раз в конечную
 позицию, восстановленный заголовок и данные возвращаются отдельными срезами.
 IPv6-джамбограммы и сетевые политики остаются вне области проекта.
+
+Доступны три взаимозаменяемых алгоритма: `Assembly<N>` хранит диапазоны
+фрагментов, `CompactAssembly<N>` объединяет смежные диапазоны, а
+`BitmapAssembly` использует битовую карту в памяти вызывающего кода.
+Сборки с таймерами и ограниченные таблицы сохраняют идентификаторы
+датаграмм и контролируют фиксированные сроки их жизни.
 Разбор проверяет структуру пакета, но не проверяет контрольную сумму
 автоматически. Обход расширений IPv6 не интерпретирует протокол верхнего уровня.
 
@@ -105,6 +111,7 @@ fn main() {
 cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
 cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
 cargo bench --manifest-path integration/link-materia/Cargo.toml --bench reassembly
+cargo run --release --locked --manifest-path benchmarks/reassembly-comparison/Cargo.toml
 cargo bench -p ip-lattice --bench packet_throughput
 cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline
 ```
