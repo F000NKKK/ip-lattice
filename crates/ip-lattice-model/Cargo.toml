@@ -8,3 +8,4 @@ repository.workspace = true
 description = "Typed Internet-layer networking for Lattice."
 
 [dependencies]
+cap-potentia.workspace = true
