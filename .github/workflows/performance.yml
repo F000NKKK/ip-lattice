@@ -30,6 +30,10 @@ jobs:
         run: cargo test --release --locked --manifest-path benchmarks/comparison/Cargo.toml
       - name: Verify reassembly integration
         run: cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
+      - name: Resolve external reassembly benchmark dependencies
+        run: cargo generate-lockfile --manifest-path benchmarks/reassembly-comparison/Cargo.toml
+      - name: Verify external reassembly comparison
+        run: cargo test --release --locked --manifest-path benchmarks/reassembly-comparison/Cargo.toml
       - name: Collect throughput baseline
         shell: bash
         run: |
@@ -44,10 +48,13 @@ jobs:
             cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline || exit $?
             cargo bench --locked --manifest-path integration/link-materia/Cargo.toml --bench reassembly || exit $?
             cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml || exit $?
+            cargo run --release --locked --manifest-path benchmarks/reassembly-comparison/Cargo.toml || exit $?
           } 2>&1 | tee performance.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ip-throughput-${{ github.sha }}
-          path: performance.txt
+          path: |
+            performance.txt
+            benchmarks/reassembly-comparison/Cargo.lock
           if-no-files-found: warn
