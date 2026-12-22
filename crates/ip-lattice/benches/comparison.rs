@@ -134,14 +134,33 @@ fn encode_comparison() {
         assert_eq!(parsed.to_header().calc_header_checksum(), parsed.header_checksum());
         assert_eq!(&lattice[8..20], &ether[8..20]);
         measure("lattice ipv4 encode", size, || {
-            ipv4::Ipv4PacketMut::encode(black_box(&mut lattice), size - 20, v4, v4, 17, 64)
-                .unwrap();
+            ipv4::Ipv4PacketMut::encode(
+                black_box(&mut lattice),
+                black_box(size - 20),
+                black_box(v4),
+                black_box(v4),
+                17,
+                black_box(64),
+            )
+            .unwrap();
             black_box(&lattice);
         });
         measure("etherparse ipv4 write", size, || {
             black_box(&header)
                 .write(&mut &mut black_box(&mut ether)[..20])
                 .unwrap();
+            black_box(&ether);
+        });
+        measure("etherparse ipv4 new+write", size, || {
+            let header = etherparse::Ipv4Header::new(
+                black_box((size - 20) as u16),
+                black_box(64),
+                etherparse::IpNumber::UDP,
+                black_box([192, 0, 2, 1]),
+                black_box([192, 0, 2, 1]),
+            )
+            .unwrap();
+            header.write(&mut &mut black_box(&mut ether)[..20]).unwrap();
             black_box(&ether);
         });
         let header = etherparse::Ipv6Header {
@@ -156,9 +175,29 @@ fn encode_comparison() {
         ipv6::Ipv6PacketMut::encode(&mut lattice, size - 40, v6, v6, 17, 64).unwrap();
         header.write(&mut &mut ether[..40]).unwrap();
         assert_eq!(&lattice[..40], &ether[..40]);
+        measure("etherparse ipv6 new+write", size, || {
+            let header = etherparse::Ipv6Header {
+                traffic_class: 0,
+                flow_label: Default::default(),
+                payload_length: black_box((size - 40) as u16),
+                next_header: etherparse::IpNumber::UDP,
+                hop_limit: black_box(64),
+                source: black_box(v6_bytes),
+                destination: black_box(v6_bytes),
+            };
+            header.write(&mut &mut black_box(&mut ether)[..40]).unwrap();
+            black_box(&ether);
+        });
         measure("lattice ipv6 encode", size, || {
-            ipv6::Ipv6PacketMut::encode(black_box(&mut lattice), size - 40, v6, v6, 17, 64)
-                .unwrap();
+            ipv6::Ipv6PacketMut::encode(
+                black_box(&mut lattice),
+                black_box(size - 40),
+                black_box(v6),
+                black_box(v6),
+                17,
+                black_box(64),
+            )
+            .unwrap();
             black_box(&lattice);
         });
         measure("etherparse ipv6 write", size, || {
