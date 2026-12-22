@@ -87,9 +87,7 @@ impl<'a, const N: usize> CompactAssembly<'a, N> {
             (true, true) => {
                 self.runs[pos - 1].1 = self.runs[pos].1;
                 if pos + 1 < self.used {
-                    if pos + 1 < self.used {
                     self.runs.copy_within(pos + 1..self.used, pos);
-                }
                 }
                 self.used -= 1;
             }
@@ -100,9 +98,7 @@ impl<'a, const N: usize> CompactAssembly<'a, N> {
                     return Err(InsertError::Capacity);
                 }
                 if pos < self.used {
-                    if pos < self.used {
                     self.runs.copy_within(pos..self.used, pos + 1);
-                }
                 }
                 self.runs[pos] = (start, end);
                 self.used += 1;
