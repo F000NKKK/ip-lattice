@@ -47,6 +47,11 @@ impl<'a, const N: usize> CompactAssembly<'a, N> {
             self.used
         } else if start <= self.runs[0].0 {
             0
+        } else if self.used <= 4 {
+            self.runs[..self.used]
+                .iter()
+                .position(|run| run.0 >= start)
+                .unwrap_or(self.used)
         } else {
             self.runs[..self.used].partition_point(|run| run.0 < start)
         };
