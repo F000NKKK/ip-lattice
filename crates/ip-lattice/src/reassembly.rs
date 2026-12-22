@@ -1761,3 +1761,6 @@ impl<'a, const N: usize> PayloadAssembly<'a> for Assembly<'a, N> {
         Assembly::into_buffer(self)
     }
 }
+
+mod compact;
+pub use compact::CompactAssembly;
