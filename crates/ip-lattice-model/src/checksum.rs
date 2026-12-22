@@ -94,6 +94,10 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
         );
         return kernel(data, initial);
     }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
+    if data.len() >= 128 && hardware::features().contains(hardware::Capability::NEON) {
+        return arm::checksum_neon(data, initial);
+    }
     checksum_scalar(data, initial)
 }
 
@@ -189,6 +193,35 @@ mod x86 {
             // SAFETY: sums provides exactly 32 writable bytes.
             unsafe { _mm256_storeu_si256(sums.as_mut_ptr().cast(), lanes) };
             acc += sums.into_iter().map(u64::from).sum::<u64>();
+            acc = u64::from(fold(acc));
+        }
+        !fold(sum_words_ordered::<true>(tail, acc)).swap_bytes()
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
+#[allow(unsafe_code)]
+mod arm {
+    use super::{fold, sum_words_ordered};
+    use core::arch::aarch64::*;
+
+    pub(super) fn checksum_neon(data: &[u8], initial: u64) -> u16 {
+        // SAFETY: private dispatch requires the detected NEON capability.
+        unsafe { calculate(data, initial) }
+    }
+
+    #[target_feature(enable = "neon")]
+    unsafe fn calculate(data: &[u8], initial: u64) -> u16 {
+        let mut acc = u64::from(fold(initial).swap_bytes());
+        let (blocks, tail) = data.as_chunks::<16>();
+        for batch in blocks.chunks(256) {
+            let mut lanes = vdupq_n_u32(0);
+            for block in batch {
+                // SAFETY: block contains 16 readable bytes; no alignment required.
+                let bytes = unsafe { vld1q_u8(block.as_ptr()) };
+                lanes = vpadalq_u16(lanes, vreinterpretq_u16_u8(bytes));
+            }
+            acc += u64::from(vaddvq_u32(lanes));
             acc = u64::from(fold(acc));
         }
         !fold(sum_words_ordered::<true>(tail, acc)).swap_bytes()
