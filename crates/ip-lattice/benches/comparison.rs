@@ -22,7 +22,38 @@ fn measure(label: &str, size: usize, mut operation: impl FnMut()) {
     );
 }
 
+fn extension_comparison() {
+    for size in [64usize, 1514, 9014] {
+        for count in [1usize, 2] {
+            let mut bytes = vec![0u8; size];
+            bytes[0] = 0x60;
+            bytes[4..6].copy_from_slice(&((size - 40) as u16).to_be_bytes());
+            bytes[6] = 0;
+            bytes[7] = 64;
+            bytes[40] = if count == 1 { 17 } else { 60 };
+            if count == 2 {
+                bytes[48] = 17;
+            }
+            let expected = &bytes[40 + count * 8..];
+            let lattice = ipv6::Ipv6PacketRef::parse(&bytes).unwrap();
+            let ether = etherparse::Ipv6Slice::from_slice(&bytes).unwrap();
+            assert_eq!(lattice.upper_layer().unwrap().payload(), expected);
+            assert_eq!(ether.payload().payload, expected);
+            measure(&format!("lattice ipv6 ext {count}"), size, || {
+                let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
+                let upper = packet.upper_layer().unwrap();
+                black_box((packet.hop_limit(), upper.payload()));
+            });
+            measure(&format!("etherparse ipv6 ext {count}"), size, || {
+                let packet = etherparse::Ipv6Slice::from_slice(black_box(&bytes)).unwrap();
+                black_box((packet.header().hop_limit(), packet.payload().payload));
+            });
+        }
+    }
+}
+
 fn main() {
+    extension_comparison();
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
     let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
     for size in [64, 1514, 9014] {
