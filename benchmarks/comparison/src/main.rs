@@ -356,6 +356,7 @@ fn benchmark_parallel() {
     for v6 in [false, true] {
         for size in [64, 1500, 9000] {
             let buffers = corpus(v6, size, 4096);
+            let mut baseline = [0.0; 3];
             for workers in [1, 2, 4, 8, 16] {
                 let mut samples = [[0.0; 6]; 3];
                 for (round, order) in [
@@ -382,8 +383,18 @@ fn benchmark_parallel() {
                     }
                 }
                 let [lattice, ether, pnet] = samples.each_mut().map(summarize);
+                let medians = samples.map(|row| (row[2] + row[3]) / 2.0);
+                if workers == 1 {
+                    baseline = medians;
+                }
+                let speedup = std::array::from_fn::<_, 3, _>(|i| medians[i] / baseline[i]);
+                let efficiency = speedup.map(|value| 100.0 * value / workers as f64);
                 let version = if v6 { 6 } else { 4 };
                 println!("IPv{version}\t{size}\t{workers}\t{lattice}\t{ether}\t{pnet}");
+                println!(
+                    "Scaling IPv{version} {size} B {workers} workers: speedup {:.2?}, efficiency % {:.2?}",
+                    speedup, efficiency
+                );
             }
         }
     }
