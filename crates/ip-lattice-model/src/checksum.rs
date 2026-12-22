@@ -81,6 +81,10 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
             features(),
             &[
                 Candidate::new(
+                    Capability::AVX512F,
+                    x86::checksum_avx512 as fn(&[u8], u64) -> u16,
+                ),
+                Candidate::new(
                     Capability::AVX2,
                     x86::checksum_avx2 as fn(&[u8], u64) -> u16,
                 ),
@@ -133,6 +137,33 @@ mod x86 {
             let mut sums = [0u32; 4];
             // SAFETY: sums contains 16 writable bytes.
             unsafe { _mm_storeu_si128(sums.as_mut_ptr().cast(), lanes) };
+            acc += sums.into_iter().map(u64::from).sum::<u64>();
+            acc = u64::from(fold(acc));
+        }
+        !fold(sum_words_ordered::<true>(tail, acc)).swap_bytes()
+    }
+
+    pub(super) fn checksum_avx512(data: &[u8], initial: u64) -> u16 {
+        // SAFETY: private dispatch selects this kernel only with AVX512F.
+        unsafe { calculate_avx512(data, initial) }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    unsafe fn calculate_avx512(data: &[u8], initial: u64) -> u16 {
+        let mut acc = u64::from(fold(initial).swap_bytes());
+        let (blocks, tail) = data.as_chunks::<64>();
+        let mask = _mm512_set1_epi32(0xffff);
+        for batch in blocks.chunks(256) {
+            let mut lanes = _mm512_setzero_si512();
+            for block in batch {
+                // SAFETY: block contains exactly 64 readable bytes.
+                let value = unsafe { _mm512_loadu_si512(block.as_ptr().cast()) };
+                lanes = _mm512_add_epi32(lanes, _mm512_and_si512(value, mask));
+                lanes = _mm512_add_epi32(lanes, _mm512_srli_epi32::<16>(value));
+            }
+            let mut sums = [0u32; 16];
+            // SAFETY: sums contains exactly 64 writable bytes.
+            unsafe { _mm512_storeu_si512(sums.as_mut_ptr().cast(), lanes) };
             acc += sums.into_iter().map(u64::from).sum::<u64>();
             acc = u64::from(fold(acc));
         }
