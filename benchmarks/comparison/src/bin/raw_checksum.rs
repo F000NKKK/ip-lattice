@@ -15,6 +15,10 @@ fn portable(data: &[u8]) -> u16 {
 }
 
 fn pnet(data: &[u8]) -> u16 {
+    // pnet defines an empty input as zero; the Internet checksum is !0.
+    if data.is_empty() {
+        return u16::MAX;
+    }
     pnet_packet::util::checksum(data, data.len() / 2 + 1)
 }
 
