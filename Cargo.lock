@@ -60,5 +60,31 @@ dependencies = [
 name = "ip-lattice-model"
 version = "0.2.0"
 dependencies = [
+ "mem-materia-backend-native",
+ "mem-materia-platform",
+]
+
+[[package]]
+name = "mem-materia-backend-native"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "243fc599e8efc9817f0e7121d3ddb6566389f6bc098679fb2df757659f9e7732"
+dependencies = [
+ "mem-materia-core",
+ "mem-materia-platform",
+]
+
+[[package]]
+name = "mem-materia-core"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f53cf04abd35ba45be08f65f9a2e6895a53e4c7aa5ee5e909f344aa514e1922"
+
+[[package]]
+name = "mem-materia-platform"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89062a8cc67773babf700ef33e9f3dc911236d567c32f84d0efb4b57796dfa15"
+dependencies = [
  "cap-potentia",
 ]
