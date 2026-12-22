@@ -451,6 +451,69 @@ mod tests {
         }
     }
 
+    #[cfg(not(miri))]
+    #[test]
+    #[ignore = "manual release-mode parallel performance measurement"]
+    fn benchmark_checksum_parallel() {
+        use std::{hint::black_box, sync::Barrier, thread, time::Instant};
+
+        type Kernel = fn(&[u8], u64) -> u16;
+        let kernels: [(&str, Kernel); 2] =
+            [("portable", checksum_scalar), ("dispatch", checksum)];
+        let available = thread::available_parallelism().map_or(1, |n| n.get());
+        println!("available_workers={available}");
+        println!("length,workers,kernel,gbps");
+        for length in [64, 512, 1500, 9000, 65535] {
+            for workers in [1, 2, 4, 8, 16] {
+                if workers > available {
+                    continue;
+                }
+                let iterations = (32_000_000usize / length).clamp(512, 250_000);
+                let mut samples = [[0.0f64; 7]; 2];
+                for round in 0..7 {
+                    for index in 0..2 {
+                        let index = (index + round) % 2;
+                        let (_, kernel) = kernels[index];
+                        let ready = Barrier::new(workers + 1);
+                        let start_gate = Barrier::new(workers + 1);
+                        let done = Barrier::new(workers + 1);
+                        let elapsed = thread::scope(|scope| {
+                            for worker in 0..workers {
+                                let (ready, start_gate, done) = (&ready, &start_gate, &done);
+                                scope.spawn(move || {
+                                    let data: Vec<u8> = (0..length)
+                                        .map(|i| (i * 37 + worker * 11) as u8)
+                                        .collect();
+                                    assert_eq!(kernel(&data, 0), checksum_scalar(&data, 0));
+                                    for _ in 0..128 {
+                                        black_box(kernel(black_box(&data), 0));
+                                    }
+                                    ready.wait();
+                                    start_gate.wait();
+                                    for _ in 0..iterations {
+                                        black_box(kernel(black_box(&data), black_box(0)));
+                                    }
+                                    done.wait();
+                                });
+                            }
+                            ready.wait();
+                            let start = Instant::now();
+                            start_gate.wait();
+                            done.wait();
+                            start.elapsed().as_secs_f64()
+                        });
+                        samples[index][round] =
+                            (workers * iterations * length) as f64 * 8e-9 / elapsed;
+                    }
+                }
+                for ((name, _), timings) in kernels.iter().zip(&mut samples) {
+                    timings.sort_by(f64::total_cmp);
+                    println!("{length},{workers},{name},{:.3}", timings[3]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn scalar_reference_matches_dispatch_across_alignment_and_lengths() {
         let mut data = [0; 4128];
