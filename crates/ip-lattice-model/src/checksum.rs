@@ -75,20 +75,30 @@ pub fn fold(mut acc: u64) -> u16 {
 /// correct checksum (and its pseudo-header in `initial`) it is zero.
 pub fn checksum(data: &[u8], initial: u64) -> u16 {
     #[cfg(all(target_arch = "x86_64", not(miri)))]
-    if data.len() >= 128 && hardware::select(
-        hardware::features(),
-        &[hardware::Candidate::new(hardware::Capability::AVX2, true)],
-        false,
-    ) {
-        return x86::checksum_avx2(data, initial);
+    if data.len() >= 128 {
+        use hardware::{Candidate, Capability, features, select};
+        let kernel = select(
+            features(),
+            &[
+                Candidate::new(
+                    Capability::AVX2,
+                    x86::checksum_avx2 as fn(&[u8], u64) -> u16,
+                ),
+                Candidate::new(Capability::SSE2, x86::checksum_sse2),
+            ],
+            checksum_scalar,
+        );
+        return kernel(data, initial);
     }
     checksum_scalar(data, initial)
 }
 
 /// Canonical CPU capabilities and cached native detection from Mem Materia.
 pub mod hardware {
-    pub use mem_materia_platform::hardware::{Candidate, Capability, CapabilityProvider, DescribedSet, select};
     pub use mem_materia_backend_native::hardware::{NativeCapabilities, features};
+    pub use mem_materia_platform::hardware::{
+        Candidate, Capability, CapabilityProvider, DescribedSet, select,
+    };
 }
 
 #[cfg(all(target_arch = "x86_64", not(miri)))]
@@ -100,6 +110,33 @@ mod x86 {
     pub(super) fn checksum_avx2(data: &[u8], initial: u64) -> u16 {
         // SAFETY: this private entry point is called only after AVX2 detection.
         unsafe { calculate(data, initial) }
+    }
+
+    pub(super) fn checksum_sse2(data: &[u8], initial: u64) -> u16 {
+        // SAFETY: SSE2 is guaranteed by the x86-64 target baseline.
+        unsafe { calculate_sse2(data, initial) }
+    }
+
+    #[target_feature(enable = "sse2")]
+    unsafe fn calculate_sse2(data: &[u8], initial: u64) -> u16 {
+        let mut acc = u64::from(fold(initial).swap_bytes());
+        let (blocks, tail) = data.as_chunks::<16>();
+        let mask = _mm_set1_epi32(0xffff);
+        for batch in blocks.chunks(256) {
+            let mut lanes = _mm_setzero_si128();
+            for block in batch {
+                // SAFETY: block contains 16 readable bytes; alignment is not required.
+                let value = unsafe { _mm_loadu_si128(block.as_ptr().cast()) };
+                lanes = _mm_add_epi32(lanes, _mm_and_si128(value, mask));
+                lanes = _mm_add_epi32(lanes, _mm_srli_epi32::<16>(value));
+            }
+            let mut sums = [0u32; 4];
+            // SAFETY: sums contains 16 writable bytes.
+            unsafe { _mm_storeu_si128(sums.as_mut_ptr().cast(), lanes) };
+            acc += sums.into_iter().map(u64::from).sum::<u64>();
+            acc = u64::from(fold(acc));
+        }
+        !fold(sum_words_ordered::<true>(tail, acc)).swap_bytes()
     }
 
     #[target_feature(enable = "avx2")]
