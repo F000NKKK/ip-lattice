@@ -75,58 +75,20 @@ pub fn fold(mut acc: u64) -> u16 {
 /// correct checksum (and its pseudo-header in `initial`) it is zero.
 pub fn checksum(data: &[u8], initial: u64) -> u16 {
     #[cfg(all(target_arch = "x86_64", not(miri)))]
-    if data.len() >= 128 && hardware::features().contains(hardware::Capability::AVX2) {
+    if data.len() >= 128 && hardware::select(
+        hardware::features(),
+        &[hardware::Candidate::new(hardware::Capability::AVX2, true)],
+        false,
+    ) {
         return x86::checksum_avx2(data, initial);
     }
     checksum_scalar(data, initial)
 }
 
-/// CPU capabilities used by Internet checksum implementations.
+/// Canonical CPU capabilities and cached native detection from Mem Materia.
 pub mod hardware {
-    use cap_potentia::prelude::*;
-    use std::sync::OnceLock;
-
-    capabilities! {
-        /// Usable CPU vector instruction sets.
-        Capability: u8 {
-            SSE2 = 1,
-            AVX2 = 2,
-            AVX512F = 4,
-            AVX512BW = 8,
-            NEON = 16
-        }
-    }
-
-    static FEATURES: OnceLock<Capability> = OnceLock::new();
-
-    /// Returns the cached CPU and OS capability snapshot.
-    pub fn features() -> Capability {
-        *FEATURES.get_or_init(detect)
-    }
-
-    fn detect() -> Capability {
-        #[allow(unused_mut)]
-        let mut available = Capability::empty();
-        #[cfg(all(target_arch = "x86_64", not(miri)))]
-        {
-            macro_rules! detect {
-                ($name:tt, $flag:ident) => {
-                    if std::is_x86_feature_detected!($name) {
-                        available = available.union(Capability::$flag);
-                    }
-                };
-            }
-            detect!("sse2", SSE2);
-            detect!("avx2", AVX2);
-            detect!("avx512f", AVX512F);
-            detect!("avx512bw", AVX512BW);
-        }
-        #[cfg(all(target_arch = "aarch64", not(miri)))]
-        if std::arch::is_aarch64_feature_detected!("neon") {
-            available = available.union(Capability::NEON);
-        }
-        available
-    }
+    pub use mem_materia_platform::hardware::{Candidate, Capability, CapabilityProvider, DescribedSet, select};
+    pub use mem_materia_backend_native::hardware::{NativeCapabilities, features};
 }
 
 #[cfg(all(target_arch = "x86_64", not(miri)))]
