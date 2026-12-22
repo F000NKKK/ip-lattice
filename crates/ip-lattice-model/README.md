@@ -6,7 +6,15 @@
 
 Canonical IPv4/IPv6 addresses, network prefixes, and Internet checksum primitives.
 
-Prefix lengths validate their address family’s bounds, and network constructors retain the supplied address, including host bits. The model has no dependencies or runtime. The checksum helper calculates the one’s-complement Internet checksum when a caller explicitly requests it.
+Prefix lengths validate their address family’s bounds, and network constructors retain the supplied address, including host bits. The model has no asynchronous runtime or network I/O. CPU capabilities are supplied by Mem Materia's platform and native backend. The checksum helper calculates the one’s-complement Internet checksum when a caller explicitly requests it.
+
+## Hardware-accelerated checksums
+
+`checksum::checksum` selects supported CPU instructions using Mem Materia's cached capability snapshot. The current implementations are SSE2, AVX2 and AVX-512F on x86-64, and NEON on little-endian AArch64. Short inputs, unsupported targets and Miri use the portable implementation. No SIMD instruction is required by the public API.
+
+`checksum::checksum_scalar` provides the portable reference for differential tests and performance comparisons. The compiler may still auto-vectorize this implementation. Neither path allocates packet storage or requires aligned input.
+
+CPU SIMD acceleration is distinct from NIC checksum offload, which requires an I/O backend and is not implemented by this model.
 
 ## Streaming checksums
 
