@@ -18,6 +18,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
+name = "cap-potentia-core"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cfc7ba6bf5d525ceca755cbb8d340625e65e155eaf47ca0f8da9c4ed510bccb"
+
+[[package]]
+name = "cap-potentia"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3e3e09e666b52a4cd595e7c58c149d2e35db801ce5e78af1538aab62ec5566d"
+dependencies = [
+ "cap-potentia-core",
+]
+
+[[package]]
 name = "etherparse"
 version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -59,6 +74,35 @@ dependencies = [
 [[package]]
 name = "ip-lattice-model"
 version = "0.2.0"
+dependencies = [
+ "mem-materia-backend-native",
+ "mem-materia-platform",
+]
+
+[[package]]
+name = "mem-materia-backend-native"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "243fc599e8efc9817f0e7121d3ddb6566389f6bc098679fb2df757659f9e7732"
+dependencies = [
+ "mem-materia-core",
+ "mem-materia-platform",
+]
+
+[[package]]
+name = "mem-materia-core"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f53cf04abd35ba45be08f65f9a2e6895a53e4c7aa5ee5e909f344aa514e1922"
+
+[[package]]
+name = "mem-materia-platform"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89062a8cc67773babf700ef33e9f3dc911236d567c32f84d0efb4b57796dfa15"
+dependencies = [
+ "cap-potentia",
+]
 
 [[package]]
 name = "memchr"
@@ -82,6 +126,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pnet_macros_support"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed67a952585d509dd0003049b1fc56b982ac665c8299b124b90ea2bdb3134ab"
+dependencies = [
+ "pnet_base",
+]
+
+[[package]]
 name = "pnet_macros"
 version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -91,15 +144,6 @@ dependencies = [
  "quote",
  "regex",
  "syn",
-]
-
-[[package]]
-name = "pnet_macros_support"
-version = "0.35.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed67a952585d509dd0003049b1fc56b982ac665c8299b124b90ea2bdb3134ab"
-dependencies = [
- "pnet_base",
 ]
 
 [[package]]
@@ -133,18 +177,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "regex"
-version = "1.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
-dependencies = [
- "aho-corasick",
- "memchr",
- "regex-automata",
- "regex-syntax",
-]
-
-[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -160,6 +192,18 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
 
 [[package]]
 name = "syn"
