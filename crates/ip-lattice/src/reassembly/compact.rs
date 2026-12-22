@@ -118,3 +118,64 @@ impl<'a, const N: usize> PayloadAssembly<'a> for CompactAssembly<'a, N> {
         CompactAssembly::into_buffer(self)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contiguous_fragments_reuse_one_slot() {
+        let mut buffer = [0; 65535];
+        let mut assembly = CompactAssembly::<1>::new(&mut buffer);
+        for offset in 0..8192u16 {
+            let more = offset != 8191;
+            let len = if more { 8 } else { 7 };
+            let range = FragmentRange::new(offset, len, more, 65535).unwrap();
+            assembly.insert(range, &[42; 8][..len]).unwrap();
+        }
+        assert_eq!(assembly.complete().unwrap(), &[42; 65535]);
+    }
+
+    #[test]
+    fn bridge_releases_slot_and_capacity_failure_preserves_storage() {
+        let mut buffer = [99; 48];
+        let mut assembly = CompactAssembly::<2>::new(&mut buffer);
+        for offset in [0, 2] {
+            let range = FragmentRange::new(offset, 8, true, 48).unwrap();
+            assembly.insert(range, &[1; 8]).unwrap();
+        }
+        let last = FragmentRange::new(5, 8, false, 48).unwrap();
+        assert_eq!(assembly.insert(last, &[3; 8]), Err(InsertError::Capacity));
+        let bridge = FragmentRange::new(1, 8, true, 48).unwrap();
+        assembly.insert(bridge, &[2; 8]).unwrap();
+        assembly.insert(last, &[3; 8]).unwrap();
+        assert!(assembly.complete().is_none());
+        let gap = FragmentRange::new(3, 16, true, 48).unwrap();
+        assembly.insert(gap, &[4; 16]).unwrap();
+        assert_eq!(assembly.complete().unwrap().len(), 48);
+    }
+
+    #[test]
+    fn overlap_inside_coalesced_run_discards_without_copy() {
+        let mut buffer = [99; 24];
+        let mut assembly = CompactAssembly::<1>::new(&mut buffer);
+        for offset in [0, 1] {
+            let range = FragmentRange::new(offset, 8, true, 24).unwrap();
+            assembly.insert(range, &[1; 8]).unwrap();
+        }
+        let overlap = FragmentRange::new(1, 16, false, 24).unwrap();
+        assert_eq!(assembly.insert(overlap, &[2; 16]), Err(InsertError::Overlap));
+        assert!(assembly.is_discarded());
+        assert!(assembly.complete().is_none());
+        assert_eq!(&assembly.into_buffer()[16..], &[99; 8]);
+    }
+
+    #[test]
+    fn zero_capacity_never_writes() {
+        let mut buffer = [99; 8];
+        let mut assembly = CompactAssembly::<0>::new(&mut buffer);
+        let range = FragmentRange::new(0, 8, false, 8).unwrap();
+        assert_eq!(assembly.insert(range, &[1; 8]), Err(InsertError::Capacity));
+        assert_eq!(assembly.into_buffer(), &[99; 8]);
+    }
+}
