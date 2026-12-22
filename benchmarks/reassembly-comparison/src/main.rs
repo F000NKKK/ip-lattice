@@ -152,3 +152,45 @@ mod tests {
         assert!(bits.is_discarded());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_fragment_orders_produce_identical_payloads() {
+        for count in [2, 4, 8, 16, 32] {
+            let data: Vec<u8> = (0..count * CHUNK)
+                .map(|i| (i * 37 + i / CHUNK) as u8)
+                .collect();
+            for order in [
+                (0..count).collect::<Vec<_>>(),
+                (0..count).rev().collect(),
+                (0..count).step_by(2).chain((1..count).step_by(2)).collect(),
+            ] {
+                for run in [range_list, bitmap, smoltcp_ranges] {
+                    let mut buffer = vec![0xa5; data.len() + 16];
+                    run(&mut buffer[..data.len()], &data, &order);
+                    assert_eq!(&buffer[..data.len()], data.as_slice());
+                    assert_eq!(&buffer[data.len()..], &[0xa5; 16]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_ranges_do_not_report_completion() {
+        let mut buffer = [0; CHUNK * 2];
+        let mut assembly = BitmapAssembly::new(&mut buffer);
+        let last = FragmentRange::new((CHUNK / 8) as u16, CHUNK, false, CHUNK * 2)
+            .unwrap();
+        assembly.insert(last, &[1; CHUNK]).unwrap();
+        assert!(assembly.complete().is_none());
+
+        let mut ranges = Assembler::new();
+        ranges.add(CHUNK, CHUNK).unwrap();
+        assert_eq!(ranges.peek_front(), 0);
+        ranges.add(0, CHUNK).unwrap();
+        assert_eq!(ranges.peek_front(), CHUNK * 2);
+    }
+}
