@@ -120,7 +120,7 @@ fn encode_comparison() {
     for size in [64usize, 1514, 9014] {
         let mut lattice = vec![0u8; size];
         let mut ether = vec![0u8; size];
-        let header = etherparse::Ipv4Header::new(
+        let mut header = etherparse::Ipv4Header::new(
             (size - 20) as u16,
             64,
             etherparse::IpNumber::UDP,
@@ -129,10 +129,14 @@ fn encode_comparison() {
         )
         .unwrap();
         ipv4::Ipv4PacketMut::encode(&mut lattice, size - 20, v4, v4, 17, 64).unwrap();
+        header.dont_fragment = false;
         header.write(&mut &mut ether[..20]).unwrap();
         let parsed = etherparse::Ipv4HeaderSlice::from_slice(&lattice).unwrap();
-        assert_eq!(parsed.to_header().calc_header_checksum(), parsed.header_checksum());
-        assert_eq!(&lattice[8..20], &ether[8..20]);
+        assert_eq!(
+            parsed.to_header().calc_header_checksum(),
+            parsed.header_checksum()
+        );
+        assert_eq!(&lattice[..20], &ether[..20]);
         measure("lattice ipv4 encode", size, || {
             ipv4::Ipv4PacketMut::encode(
                 black_box(&mut lattice),
@@ -152,7 +156,7 @@ fn encode_comparison() {
             black_box(&ether);
         });
         measure("etherparse ipv4 new+write", size, || {
-            let header = etherparse::Ipv4Header::new(
+            let mut header = etherparse::Ipv4Header::new(
                 black_box((size - 20) as u16),
                 black_box(64),
                 etherparse::IpNumber::UDP,
@@ -160,6 +164,7 @@ fn encode_comparison() {
                 black_box([192, 0, 2, 1]),
             )
             .unwrap();
+            header.dont_fragment = false;
             header.write(&mut &mut black_box(&mut ether)[..20]).unwrap();
             black_box(&ether);
         });
