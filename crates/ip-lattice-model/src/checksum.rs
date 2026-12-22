@@ -74,6 +74,11 @@ pub fn fold(mut acc: u64) -> u16 {
 /// the complement of the folded sum. Over data that already carries a
 /// correct checksum (and its pseudo-header in `initial`) it is zero.
 pub fn checksum(data: &[u8], initial: u64) -> u16 {
+    checksum_scalar(data, initial)
+}
+
+/// Portable checksum reference, independent of runtime SIMD dispatch.
+pub fn checksum_scalar(data: &[u8], initial: u64) -> u16 {
     if cfg!(target_endian = "little") && data.len() >= 128 {
         // Swapping each 16-bit word before addition is equivalent to
         // swapping the folded result. Native loads avoid a byte shuffle
@@ -168,6 +173,22 @@ pub fn replace_word(checksum: u16, old: u16, new: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scalar_reference_matches_dispatch_across_alignment_and_lengths() {
+        let mut data = [0; 4128];
+        for (index, byte) in data.iter_mut().enumerate() {
+            *byte = (index * 37 + 11) as u8;
+        }
+        for offset in 0..32 {
+            for length in [0, 1, 15, 16, 31, 32, 63, 64, 127, 128, 129, 1500, 4096] {
+                let bytes = &data[offset..offset + length];
+                for initial in [0, 1, 0xffff, u64::MAX - 1, u64::MAX] {
+                    assert_eq!(checksum(bytes, initial), checksum_scalar(bytes, initial));
+                }
+            }
+        }
+    }
 
     #[test]
     fn streaming_checksum_preserves_zero_and_mixed_byte_order() {
