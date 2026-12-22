@@ -3,27 +3,18 @@
 version = 4
 
 [[package]]
-name = "cap-potentia"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3e3e09e666b52a4cd595e7c58c149d2e35db801ce5e78af1538aab62ec5566d"
-dependencies = [
- "cap-potentia-core",
-]
-
-[[package]]
 name = "cap-potentia-core"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cfc7ba6bf5d525ceca755cbb8d340625e65e155eaf47ca0f8da9c4ed510bccb"
 
 [[package]]
-name = "ip-lattice"
-version = "0.2.0"
+name = "cap-potentia"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3e3e09e666b52a4cd595e7c58c149d2e35db801ce5e78af1538aab62ec5566d"
 dependencies = [
- "ip-lattice-ipv4",
- "ip-lattice-ipv6",
- "ip-lattice-model",
+ "cap-potentia-core",
 ]
 
 [[package]]
@@ -43,6 +34,19 @@ dependencies = [
 [[package]]
 name = "ip-lattice-model"
 version = "0.2.0"
+dependencies = [
+ "mem-materia-backend-native",
+ "mem-materia-platform",
+]
+
+[[package]]
+name = "ip-lattice"
+version = "0.2.0"
+dependencies = [
+ "ip-lattice-ipv4",
+ "ip-lattice-ipv6",
+ "ip-lattice-model",
+]
 
 [[package]]
 name = "link-ip-integration"
@@ -51,18 +55,6 @@ dependencies = [
  "ip-lattice",
  "link-lattice",
  "mem-materia",
-]
-
-[[package]]
-name = "link-lattice"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bbf431f711984d1215219e896b279adce07271cb486db62237576683f83a610"
-dependencies = [
- "link-lattice-arp",
- "link-lattice-ethernet",
- "link-lattice-model",
- "link-lattice-platform",
 ]
 
 [[package]]
@@ -109,14 +101,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "mem-materia"
-version = "0.5.0"
+name = "link-lattice"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b774300455bbc1923ca45fe50703dd090e35402920c6e51664d22aec839eea19"
+checksum = "1bbf431f711984d1215219e896b279adce07271cb486db62237576683f83a610"
 dependencies = [
- "mem-materia-backend-native",
- "mem-materia-core",
- "mem-materia-platform",
+ "link-lattice-arp",
+ "link-lattice-ethernet",
+ "link-lattice-model",
+ "link-lattice-platform",
 ]
 
 [[package]]
@@ -142,4 +135,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "89062a8cc67773babf700ef33e9f3dc911236d567c32f84d0efb4b57796dfa15"
 dependencies = [
  "cap-potentia",
+]
+
+[[package]]
+name = "mem-materia"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b774300455bbc1923ca45fe50703dd090e35402920c6e51664d22aec839eea19"
+dependencies = [
+ "mem-materia-backend-native",
+ "mem-materia-core",
+ "mem-materia-platform",
 ]
