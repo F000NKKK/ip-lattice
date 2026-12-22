@@ -2,7 +2,7 @@
 //! ranges, not IP datagrams; the adapter supplies the payload copy and final size.
 #![forbid(unsafe_code)]
 
-use ip_lattice::reassembly::{Assembly, BitmapAssembly, FragmentRange};
+use ip_lattice::reassembly::{Assembly, BitmapAssembly, CompactAssembly, FragmentRange};
 use smoltcp::storage::Assembler;
 use std::{hint::black_box, time::Instant};
 
@@ -27,6 +27,23 @@ fn range_list(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
 
 fn bitmap(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
     let mut assembly = BitmapAssembly::new(buffer);
+    for &index in order {
+        let start = index * chunk;
+        let end = start + chunk;
+        let range = FragmentRange::new(
+            (start / 8) as u16,
+            chunk,
+            end != data.len(),
+            data.len(),
+        )
+        .unwrap();
+        assembly.insert(range, &data[start..end]).unwrap();
+    }
+    black_box(assembly.complete().unwrap());
+}
+
+fn compact(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
+    let mut assembly = CompactAssembly::<32>::new(buffer);
     for &index in order {
         let start = index * chunk;
         let end = start + chunk;
@@ -78,6 +95,7 @@ fn report_metadata() {
     println!("Inline state bytes (excludes caller payload storage):");
     println!("range-list N=32: {}", size_of::<Assembly<'static, 32>>());
     println!("bitmap: {}", size_of::<BitmapAssembly<'static>>());
+    println!("compact N=32: {}", size_of::<CompactAssembly<'static, 32>>());
     println!(
         "smoltcp range tracker + final length: {}",
         size_of::<(Assembler, Option<usize>)>()
@@ -129,35 +147,36 @@ fn parallel_measure(
 }
 
 fn benchmark_parallel() {
-    println!("Parallel reassembly: median Mdatagrams/s; independent caller buffers");
+    println!("Parallel reassembly: median Mdatagrams/s; independent caller buffers; order: range-list, bitmap, compact, smoltcp");
     for chunk in [8, 1024] {
         let count = 16;
         let data: Vec<u8> = (0..count * chunk).map(|i| (i * 37 + i / chunk) as u8).collect();
         let order: Vec<_> = (0..count).step_by(2).chain((1..count).step_by(2)).collect();
-        let mut baseline = [0.0; 3];
+        let mut baseline = [0.0; 4];
         for workers in [1, 2, 4, 8, 16] {
-            let mut samples = [[0.0; 6]; 3];
+            let mut samples = [[0.0; 8]; 4];
             for (round, permutation) in [
-                [0, 1, 2], [1, 2, 0], [2, 0, 1],
-                [2, 1, 0], [1, 0, 2], [0, 2, 1],
+                [0, 1, 2, 3], [1, 2, 3, 0], [2, 3, 0, 1], [3, 0, 1, 2],
+                [3, 2, 1, 0], [0, 3, 2, 1], [1, 0, 3, 2], [2, 1, 0, 3],
             ].into_iter().enumerate() {
                 for library in permutation {
                     samples[library][round] = match library {
                         0 => parallel_measure(&data, &order, chunk, workers, range_list),
                         1 => parallel_measure(&data, &order, chunk, workers, bitmap),
-                        2 => parallel_measure(&data, &order, chunk, workers, smoltcp_ranges),
+                        2 => parallel_measure(&data, &order, chunk, workers, compact),
+                        3 => parallel_measure(&data, &order, chunk, workers, smoltcp_ranges),
                         _ => unreachable!(),
                     } / 1e6;
                 }
             }
             let medians = samples.map(|mut row| {
                 row.sort_by(f64::total_cmp);
-                (row[2] + row[3]) / 2.0
+                (row[3] + row[4]) / 2.0
             });
             if workers == 1 {
                 baseline = medians;
             }
-            let speedup: [f64; 3] = std::array::from_fn(|i| medians[i] / baseline[i]);
+            let speedup: [f64; 4] = std::array::from_fn(|i| medians[i] / baseline[i]);
             let efficiency = speedup.map(|s| s * 100.0 / workers as f64);
             let gbps = medians.map(|rate| rate * data.len() as f64 * 8.0 / 1000.0);
             println!("chunk={chunk} workers={workers} rate={medians:.3?} payload_gbps={gbps:.3?} speedup={speedup:.2?} efficiency_pct={efficiency:.2?}");
@@ -168,8 +187,8 @@ fn benchmark_parallel() {
 fn main() {
     benchmark_parallel();
     report_metadata();
-    println!("Valid fragment assembly, ns/datagram; median of six rounds");
-    println!("chunk bytes\tfragments\torder\trange-list\tbitmap\tsmoltcp adapter");
+    println!("Valid fragment assembly, ns/datagram; median of eight rounds");
+    println!("chunk bytes\tfragments\torder\trange-list\tbitmap\tcompact\tsmoltcp adapter");
     for chunk in CHUNKS {
         for count in [2, 4, 8, 16, 32] {
             let data: Vec<u8> = (0..count * chunk).map(|i| (i * 37 + i / chunk) as u8).collect();
@@ -178,25 +197,26 @@ fn main() {
                 ("reverse", (0..count).rev().collect()),
                 ("interleaved", (0..count).step_by(2).chain((1..count).step_by(2)).collect()),
             ] {
-                let mut samples = [[0.0; 6]; 3];
+                let mut samples = [[0.0; 8]; 4];
                 for (round, permutation) in [
-                    [0, 1, 2], [1, 2, 0], [2, 0, 1],
-                    [2, 1, 0], [1, 0, 2], [0, 2, 1],
+                    [0, 1, 2, 3], [1, 2, 3, 0], [2, 3, 0, 1], [3, 0, 1, 2],
+                    [3, 2, 1, 0], [0, 3, 2, 1], [1, 0, 3, 2], [2, 1, 0, 3],
                 ].into_iter().enumerate() {
                     for library in permutation {
                         samples[library][round] = match library {
                             0 => measure(&data, &order, chunk, range_list),
                             1 => measure(&data, &order, chunk, bitmap),
-                            2 => measure(&data, &order, chunk, smoltcp_ranges),
+                            2 => measure(&data, &order, chunk, compact),
+                            3 => measure(&data, &order, chunk, smoltcp_ranges),
                             _ => unreachable!(),
                         };
                     }
                 }
                 let medians = samples.map(|mut row| {
                     row.sort_by(f64::total_cmp);
-                    (row[2] + row[3]) / 2.0
+                    (row[3] + row[4]) / 2.0
                 });
-                println!("{chunk}\t{count}\t{label}\t{:.2}\t{:.2}\t{:.2}", medians[0], medians[1], medians[2]);
+                println!("{chunk}\t{count}\t{label}\t{:.2}\t{:.2}\t{:.2}\t{:.2}", medians[0], medians[1], medians[2], medians[3]);
             }
         }
     }
@@ -218,7 +238,7 @@ mod tests {
                     (0..count).rev().collect(),
                     (0..count).step_by(2).chain((1..count).step_by(2)).collect(),
                 ] {
-                    for run in [range_list as fn(&mut [u8], &[u8], &[usize], usize), bitmap, smoltcp_ranges] {
+                    for run in [range_list as fn(&mut [u8], &[u8], &[usize], usize), bitmap, compact, smoltcp_ranges] {
                         let mut buffer = vec![0xa5; data.len() + 16];
                         run(&mut buffer, &data, &order, chunk);
                         assert_eq!(&buffer[..data.len()], data.as_slice());
