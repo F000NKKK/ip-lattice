@@ -383,6 +383,74 @@ mod tests {
         }
     }
 
+    // Run explicitly in release mode with --ignored --nocapture.
+    #[cfg(all(
+        not(miri),
+        any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        )
+    ))]
+    #[test]
+    #[ignore = "manual release-mode performance measurement"]
+    fn benchmark_checksum_kernels() {
+        use hardware::{Capability, features};
+        use std::{hint::black_box, time::Instant};
+
+        type Kernel = fn(&[u8], u64) -> u16;
+        let mut kernels: Vec<(&str, Kernel)> =
+            vec![("portable", checksum_scalar), ("dispatch", checksum)];
+        let available = features();
+        #[cfg(target_arch = "x86_64")]
+        for (required, name, kernel) in [
+            (Capability::SSE2, "sse2", x86::checksum_sse2 as Kernel),
+            (Capability::AVX2, "avx2", x86::checksum_avx2 as Kernel),
+            (Capability::AVX512F, "avx512f", x86::checksum_avx512 as Kernel),
+        ] {
+            if available.contains(required) {
+                kernels.push((name, kernel));
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        if available.contains(Capability::NEON) {
+            kernels.push(("neon", arm::checksum_neon));
+        }
+
+        let data: Vec<u8> = (0..65599).map(|i| (i * 37 + 11) as u8).collect();
+        println!("capabilities={available:?}");
+        println!("length,offset,kernel,ns_per_packet,gbps");
+        for length in [20, 40, 64, 127, 128, 256, 512, 1500, 9000, 65535] {
+            for offset in [0, 1, 31] {
+                let bytes = &data[offset..offset + length];
+                let iterations = (16_777_216 / length).clamp(256, 250_000);
+                let mut samples = vec![[0.0; 7]; kernels.len()];
+                for &(_, kernel) in &kernels {
+                    assert_eq!(kernel(bytes, 0x1234), checksum_scalar(bytes, 0x1234));
+                    for _ in 0..1024 {
+                        black_box(kernel(black_box(bytes), black_box(0x1234)));
+                    }
+                }
+                for round in 0..7 {
+                    for index in 0..kernels.len() {
+                        let index = (index + round) % kernels.len();
+                        let (_, kernel) = kernels[index];
+                        let start = Instant::now();
+                        for _ in 0..iterations {
+                            black_box(kernel(black_box(bytes), black_box(0x1234)));
+                        }
+                        samples[index][round] =
+                            start.elapsed().as_secs_f64() * 1e9 / iterations as f64;
+                    }
+                }
+                for ((name, _), timings) in kernels.iter().zip(&mut samples) {
+                    timings.sort_by(f64::total_cmp);
+                    let ns = timings[3];
+                    println!("{length},{offset},{name},{ns:.3},{:.3}", length as f64 * 8.0 / ns);
+                }
+            }
+        }
+    }
+
     #[test]
     fn scalar_reference_matches_dispatch_across_alignment_and_lengths() {
         let mut data = [0; 4128];
