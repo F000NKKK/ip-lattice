@@ -80,7 +80,41 @@ fn checksum_comparison() {
     }
 }
 
+fn incremental_checksum_comparison() {
+    for words in [0usize, 1, 5, 10] {
+        let mut bytes = vec![0u8; 20 + words * 4];
+        bytes[0] = 0x45 + words as u8;
+        let length = bytes.len() as u16;
+        bytes[2..4].copy_from_slice(&length.to_be_bytes());
+        bytes[8] = 64;
+        bytes[9] = 17;
+        bytes[12..16].copy_from_slice(&[192, 0, 2, 1]);
+        bytes[16..20].copy_from_slice(&[192, 0, 2, 2]);
+        let original = model::checksum::checksum(&bytes, 0);
+        let old = u16::from_be_bytes([64, 17]);
+        let new = u16::from_be_bytes([63, 17]);
+        bytes[8] = 63;
+        let expected = model::checksum::checksum(&bytes, 0);
+        assert_eq!(model::checksum::replace_word(original, old, new), expected);
+        measure("lattice incremental", bytes.len(), || {
+            black_box(model::checksum::replace_word(
+                black_box(original),
+                black_box(old),
+                black_box(new),
+            ));
+        });
+        measure("lattice full recompute", bytes.len(), || {
+            black_box(model::checksum::checksum(black_box(&bytes), 0));
+        });
+        measure("etherparse recompute", bytes.len(), || {
+            let header = etherparse::Ipv4HeaderSlice::from_slice(black_box(&bytes)).unwrap();
+            black_box(header.to_header().calc_header_checksum());
+        });
+    }
+}
+
 fn main() {
+    incremental_checksum_comparison();
     checksum_comparison();
     extension_comparison();
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
