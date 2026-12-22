@@ -241,6 +241,33 @@ mod tests {
     }
 
     #[test]
+    fn reverse_fragments_reuse_one_slot() {
+        let mut buffer = [0; 65535];
+        let mut assembly = CompactAssembly::<1>::new(&mut buffer);
+        for offset in (0..8192u16).rev() {
+            let more = offset != 8191;
+            let len = if more { 8 } else { 7 };
+            let range = FragmentRange::new(offset, len, more, 65535).unwrap();
+            assembly.insert(range, &[42; 8][..len]).unwrap();
+        }
+        assert_eq!(assembly.complete().unwrap(), &[42; 65535]);
+    }
+
+    #[test]
+    fn interior_bridge_preserves_later_runs() {
+        let mut buffer = [0; 56];
+        let mut assembly = CompactAssembly::<4>::new(&mut buffer);
+        for offset in [0, 2, 4, 6, 3, 1, 5] {
+            let range = FragmentRange::new(offset, 8, offset != 6, 56).unwrap();
+            assembly.insert(range, &[offset as u8; 8]).unwrap();
+        }
+        let payload = assembly.complete().unwrap();
+        for (index, chunk) in payload.chunks_exact(8).enumerate() {
+            assert_eq!(chunk, &[index as u8; 8]);
+        }
+    }
+
+    #[test]
     fn zero_capacity_never_writes() {
         let mut buffer = [99; 8];
         let mut assembly = CompactAssembly::<0>::new(&mut buffer);
