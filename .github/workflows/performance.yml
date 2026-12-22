@@ -16,7 +16,7 @@ concurrency:
 jobs:
   baseline:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -26,6 +26,10 @@ jobs:
         run: cargo test -p ip-lattice --test allocations --release
       - name: Verify cross-layer allocation regression
         run: cargo test --release --locked --manifest-path integration/link-ip/Cargo.toml
+      - name: Verify external comparison contracts
+        run: cargo test --release --locked --manifest-path benchmarks/comparison/Cargo.toml
+      - name: Verify reassembly integration
+        run: cargo test --release --locked --manifest-path integration/link-materia/Cargo.toml
       - name: Collect throughput baseline
         shell: bash
         run: |
@@ -38,6 +42,7 @@ jobs:
             cargo bench -p ip-lattice --bench packet_throughput || exit $?
             cargo bench -p ip-lattice --bench comparison || exit $?
             cargo bench --manifest-path integration/link-ip/Cargo.toml --bench pipeline || exit $?
+            cargo bench --locked --manifest-path integration/link-materia/Cargo.toml --bench reassembly || exit $?
             cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml || exit $?
           } 2>&1 | tee performance.txt
       - uses: actions/upload-artifact@v4
