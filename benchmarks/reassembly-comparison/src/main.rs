@@ -113,10 +113,13 @@ fn parallel_measure(
                 buffer
             }));
         }
+        let mut buffers = Vec::with_capacity(workers);
         ready.wait();
         let start = Instant::now();
         start_gate.wait();
-        let buffers: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        for handle in handles {
+            buffers.push(handle.join().unwrap());
+        }
         let elapsed = start.elapsed().as_secs_f64();
         for buffer in buffers {
             assert_eq!(buffer, data);
@@ -156,7 +159,8 @@ fn benchmark_parallel() {
             }
             let speedup: [f64; 3] = std::array::from_fn(|i| medians[i] / baseline[i]);
             let efficiency = speedup.map(|s| s * 100.0 / workers as f64);
-            println!("chunk={chunk} workers={workers} rate={medians:.3?} speedup={speedup:.2?} efficiency_pct={efficiency:.2?}");
+            let gbps = medians.map(|rate| rate * data.len() as f64 * 8.0 / 1000.0);
+            println!("chunk={chunk} workers={workers} rate={medians:.3?} payload_gbps={gbps:.3?} speedup={speedup:.2?} efficiency_pct={efficiency:.2?}");
         }
     }
 }
