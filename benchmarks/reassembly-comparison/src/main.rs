@@ -90,44 +90,44 @@ fn main() {
     println!("Valid fragment assembly, ns/datagram; median of six rounds");
     println!("chunk bytes\tfragments\torder\trange-list\tbitmap\tsmoltcp adapter");
     for chunk in CHUNKS {
-        for chunk in CHUNKS {
-            for count in [2, 4, 8, 16, 32] {
-                let data: Vec<u8> = (0..count * chunk).map(|i| (i * 37 + i / chunk) as u8).collect();
-                for (label, order) in [
-                    ("forward", (0..count).collect::<Vec<_>>()),
-                    ("reverse", (0..count).rev().collect()),
-                    ("interleaved", (0..count).step_by(2).chain((1..count).step_by(2)).collect()),
-                ] {
-                    let mut samples = [[0.0; 6]; 3];
-                    for (round, permutation) in [
-                        [0, 1, 2], [1, 2, 0], [2, 0, 1],
-                        [2, 1, 0], [1, 0, 2], [0, 2, 1],
-                    ].into_iter().enumerate() {
-                        for library in permutation {
-                            samples[library][round] = match library {
-                                0 => measure(&data, &order, chunk, range_list),
-                                1 => measure(&data, &order, chunk, bitmap),
-                                2 => measure(&data, &order, chunk, smoltcp_ranges),
-                                _ => unreachable!(),
-                            };
-                        }
+        for count in [2, 4, 8, 16, 32] {
+            let data: Vec<u8> = (0..count * chunk).map(|i| (i * 37 + i / chunk) as u8).collect();
+            for (label, order) in [
+                ("forward", (0..count).collect::<Vec<_>>()),
+                ("reverse", (0..count).rev().collect()),
+                ("interleaved", (0..count).step_by(2).chain((1..count).step_by(2)).collect()),
+            ] {
+                let mut samples = [[0.0; 6]; 3];
+                for (round, permutation) in [
+                    [0, 1, 2], [1, 2, 0], [2, 0, 1],
+                    [2, 1, 0], [1, 0, 2], [0, 2, 1],
+                ].into_iter().enumerate() {
+                    for library in permutation {
+                        samples[library][round] = match library {
+                            0 => measure(&data, &order, chunk, range_list),
+                            1 => measure(&data, &order, chunk, bitmap),
+                            2 => measure(&data, &order, chunk, smoltcp_ranges),
+                            _ => unreachable!(),
+                        };
                     }
-                    let medians = samples.map(|mut row| {
-                        row.sort_by(f64::total_cmp);
-                        (row[2] + row[3]) / 2.0
-                    });
-                    println!("{chunk}\t{count}\t{label}\t{:.2}\t{:.2}\t{:.2}", medians[0], medians[1], medians[2]);
                 }
+                let medians = samples.map(|mut row| {
+                    row.sort_by(f64::total_cmp);
+                    (row[2] + row[3]) / 2.0
+                });
+                println!("{chunk}\t{count}\t{label}\t{:.2}\t{:.2}\t{:.2}", medians[0], medians[1], medians[2]);
             }
         }
     }
-    
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-    
-        #[test]
-        fn all_algorithms_reassemble_identical_payloads() {
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_algorithms_reassemble_identical_payloads() {
+        for chunk in CHUNKS {
             for count in [2, 4, 8, 16, 32] {
                 let data: Vec<u8> = (0..count * chunk)
                     .map(|i| (i * 37 + i / chunk) as u8)
