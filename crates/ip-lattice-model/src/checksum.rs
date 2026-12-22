@@ -443,7 +443,7 @@ mod tests {
                         black_box(kernel(black_box(bytes), black_box(0x1234)));
                     }
                 }
-                for round in 0..7 {
+                for (round, _) in [(); 7].iter().enumerate() {
                     for index in 0..kernels.len() {
                         let index = (index + round) % kernels.len();
                         let (_, kernel) = kernels[index];
@@ -485,7 +485,7 @@ mod tests {
                 }
                 let iterations = (32_000_000usize / length).clamp(512, 250_000);
                 let mut samples = [[0.0f64; 7]; 2];
-                for round in 0..7 {
+                for (round, _) in [(); 7].iter().enumerate() {
                     for index in 0..2 {
                         let index = (index + round) % 2;
                         let (_, kernel) = kernels[index];
