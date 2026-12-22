@@ -6,16 +6,16 @@ use ip_lattice::reassembly::{Assembly, BitmapAssembly, FragmentRange};
 use smoltcp::storage::Assembler;
 use std::{hint::black_box, time::Instant};
 
-const CHUNK: usize = 1024;
+const CHUNKS: [usize; 4] = [8, 64, 512, 1024];
 
-fn range_list(buffer: &mut [u8], data: &[u8], order: &[usize]) {
+fn range_list(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
     let mut assembly = Assembly::<32>::new(buffer);
     for &index in order {
-        let start = index * CHUNK;
-        let end = start + CHUNK;
+        let start = index * chunk;
+        let end = start + chunk;
         let range = FragmentRange::new(
             (start / 8) as u16,
-            CHUNK,
+            chunk,
             end != data.len(),
             data.len(),
         )
@@ -25,14 +25,14 @@ fn range_list(buffer: &mut [u8], data: &[u8], order: &[usize]) {
     black_box(assembly.complete().unwrap());
 }
 
-fn bitmap(buffer: &mut [u8], data: &[u8], order: &[usize]) {
+fn bitmap(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
     let mut assembly = BitmapAssembly::new(buffer);
     for &index in order {
-        let start = index * CHUNK;
-        let end = start + CHUNK;
+        let start = index * chunk;
+        let end = start + chunk;
         let range = FragmentRange::new(
             (start / 8) as u16,
-            CHUNK,
+            chunk,
             end != data.len(),
             data.len(),
         )
@@ -42,13 +42,13 @@ fn bitmap(buffer: &mut [u8], data: &[u8], order: &[usize]) {
     black_box(assembly.complete().unwrap());
 }
 
-fn smoltcp_ranges(buffer: &mut [u8], data: &[u8], order: &[usize]) {
+fn smoltcp_ranges(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
     let mut assembly = Assembler::new();
     let mut final_len = None;
     for &index in order {
-        let start = index * CHUNK;
-        let end = start + CHUNK;
-        assembly.add(start, CHUNK).unwrap();
+        let start = index * chunk;
+        let end = start + chunk;
+        assembly.add(start, chunk).unwrap();
         buffer[start..end].copy_from_slice(&data[start..end]);
         if end == data.len() {
             final_len = Some(end);
@@ -58,16 +58,16 @@ fn smoltcp_ranges(buffer: &mut [u8], data: &[u8], order: &[usize]) {
     black_box(&buffer[..assembly.peek_front()]);
 }
 
-fn measure(data: &[u8], order: &[usize], run: impl Fn(&mut [u8], &[u8], &[usize])) -> f64 {
+fn measure(data: &[u8], order: &[usize], chunk: usize, run: impl Fn(&mut [u8], &[u8], &[usize], usize)) -> f64 {
     let mut buffer = vec![0; data.len()];
-    run(&mut buffer, data, order);
+    run(&mut buffer, data, order, chunk);
     assert_eq!(buffer, data);
     for _ in 0..1000 {
-        run(black_box(&mut buffer), black_box(data), black_box(order));
+        run(black_box(&mut buffer), black_box(data), black_box(order), black_box(chunk));
     }
     let start = Instant::now();
     for _ in 0..50_000 {
-        run(black_box(&mut buffer), black_box(data), black_box(order));
+        run(black_box(&mut buffer), black_box(data), black_box(order), black_box(chunk));
     }
     start.elapsed().as_secs_f64() * 1e9 / 50_000.0
 }
@@ -88,57 +88,61 @@ fn report_metadata() {
 fn main() {
     report_metadata();
     println!("Valid fragment assembly, ns/datagram; median of six rounds");
-    println!("fragments\torder\trange-list\tbitmap\tsmoltcp adapter");
-    for count in [2, 4, 8, 16, 32] {
-        let data: Vec<u8> = (0..count * CHUNK).map(|i| (i * 37 + i / CHUNK) as u8).collect();
-        for (label, order) in [
-            ("forward", (0..count).collect::<Vec<_>>()),
-            ("reverse", (0..count).rev().collect()),
-            ("interleaved", (0..count).step_by(2).chain((1..count).step_by(2)).collect()),
-        ] {
-            let mut samples = [[0.0; 6]; 3];
-            for (round, permutation) in [
-                [0, 1, 2], [1, 2, 0], [2, 0, 1],
-                [2, 1, 0], [1, 0, 2], [0, 2, 1],
-            ].into_iter().enumerate() {
-                for library in permutation {
-                    samples[library][round] = match library {
-                        0 => measure(&data, &order, range_list),
-                        1 => measure(&data, &order, bitmap),
-                        2 => measure(&data, &order, smoltcp_ranges),
-                        _ => unreachable!(),
-                    };
+    println!("chunk bytes\tfragments\torder\trange-list\tbitmap\tsmoltcp adapter");
+    for chunk in CHUNKS {
+        for chunk in CHUNKS {
+            for count in [2, 4, 8, 16, 32] {
+                let data: Vec<u8> = (0..count * chunk).map(|i| (i * 37 + i / chunk) as u8).collect();
+                for (label, order) in [
+                    ("forward", (0..count).collect::<Vec<_>>()),
+                    ("reverse", (0..count).rev().collect()),
+                    ("interleaved", (0..count).step_by(2).chain((1..count).step_by(2)).collect()),
+                ] {
+                    let mut samples = [[0.0; 6]; 3];
+                    for (round, permutation) in [
+                        [0, 1, 2], [1, 2, 0], [2, 0, 1],
+                        [2, 1, 0], [1, 0, 2], [0, 2, 1],
+                    ].into_iter().enumerate() {
+                        for library in permutation {
+                            samples[library][round] = match library {
+                                0 => measure(&data, &order, chunk, range_list),
+                                1 => measure(&data, &order, chunk, bitmap),
+                                2 => measure(&data, &order, chunk, smoltcp_ranges),
+                                _ => unreachable!(),
+                            };
+                        }
+                    }
+                    let medians = samples.map(|mut row| {
+                        row.sort_by(f64::total_cmp);
+                        (row[2] + row[3]) / 2.0
+                    });
+                    println!("{chunk}\t{count}\t{label}\t{:.2}\t{:.2}\t{:.2}", medians[0], medians[1], medians[2]);
                 }
             }
-            let medians = samples.map(|mut row| {
-                row.sort_by(f64::total_cmp);
-                (row[2] + row[3]) / 2.0
-            });
-            println!("{count}\t{label}\t{:.2}\t{:.2}\t{:.2}", medians[0], medians[1], medians[2]);
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_algorithms_reassemble_identical_payloads() {
-        for count in [2, 4, 8, 16, 32] {
-            let data: Vec<u8> = (0..count * CHUNK)
-                .map(|i| (i * 37 + i / CHUNK) as u8)
-                .collect();
-            for order in [
-                (0..count).collect::<Vec<_>>(),
-                (0..count).rev().collect(),
-                (0..count).step_by(2).chain((1..count).step_by(2)).collect(),
-            ] {
-                for run in [range_list as fn(&mut [u8], &[u8], &[usize]), bitmap, smoltcp_ranges] {
-                    let mut buffer = vec![0xa5; data.len() + 16];
-                    run(&mut buffer, &data, &order);
-                    assert_eq!(&buffer[..data.len()], data.as_slice());
-                    assert_eq!(&buffer[data.len()..], &[0xa5; 16]);
+    
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+    
+        #[test]
+        fn all_algorithms_reassemble_identical_payloads() {
+            for count in [2, 4, 8, 16, 32] {
+                let data: Vec<u8> = (0..count * chunk)
+                    .map(|i| (i * 37 + i / chunk) as u8)
+                    .collect();
+                for order in [
+                    (0..count).collect::<Vec<_>>(),
+                    (0..count).rev().collect(),
+                    (0..count).step_by(2).chain((1..count).step_by(2)).collect(),
+                ] {
+                    for run in [range_list as fn(&mut [u8], &[u8], &[usize], usize), bitmap, smoltcp_ranges] {
+                        let mut buffer = vec![0xa5; data.len() + 16];
+                        run(&mut buffer, &data, &order, chunk);
+                        assert_eq!(&buffer[..data.len()], data.as_slice());
+                        assert_eq!(&buffer[data.len()..], &[0xa5; 16]);
+                    }
                 }
             }
         }
@@ -168,6 +172,7 @@ mod tests {
 
     #[test]
     fn incomplete_ranges_do_not_report_completion() {
+        const CHUNK: usize = 1024;
         let mut buffer = [0; CHUNK * 2];
         let mut assembly = BitmapAssembly::new(&mut buffer);
         let last = FragmentRange::new((CHUNK / 8) as u16, CHUNK, false, CHUNK * 2)
