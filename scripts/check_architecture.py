@@ -13,15 +13,15 @@ MODEL = FACADE + "-model"
 CODEC = FACADE + "-ipv4"
 IPV6 = FACADE + "-ipv6"
 POLICY = {
-    MODEL: {("cap-potentia", None, False)},
+    MODEL: {("mem-materia-platform", None, False), ("mem-materia-backend-native", None, False)},
     CODEC: {(MODEL, None, False)},
     IPV6: {(MODEL, None, False)},
     FACADE: {(MODEL, None, False), (CODEC, None, False), (IPV6, None, False)},
 }
 FEATURES = {FACADE: {os: set() for os in ("linux", "windows", "macos")}}
 BENCH_DEPS = {FACADE: {"etherparse": "=0.19.0"}}
-DEP_FEATURES = {}
-NO_DEFAULTS = {(MODEL, "cap-potentia")}
+DEP_FEATURES = {(MODEL, "mem-materia-backend-native"): {"runtime-dispatch"}}
+NO_DEFAULTS = {(MODEL, "mem-materia-platform"), (MODEL, "mem-materia-backend-native")}
 
 
 def violations(metadata):
@@ -64,11 +64,11 @@ def violations(metadata):
                     actual = dep.get("path")
                     if actual is None or Path(actual).resolve() != expected.resolve():
                         errors.append(f"{name}: {other} must refer to its workspace member")
-            if other == "cap-potentia" and (
+            if other in ("mem-materia-platform", "mem-materia-backend-native") and (
                     dep.get("path") is not None
                     or dep.get("source") != "registry+https://github.com/rust-lang/crates.io-index"
-                    or dep.get("req") != "^0.1.0"):
-                errors.append(f"{name}: invalid Cap Potentia registry identity")
+                    or dep.get("req") != "^0.5.0"):
+                errors.append(f"{name}: invalid Materia registry identity")
             expected = DEP_FEATURES.get((name, other), set())
             if set(dep["features"]) != expected:
                 errors.append(f"{name}: unexpected feature requests on {other}")
@@ -96,8 +96,8 @@ def fixture():
                  "features": sorted(DEP_FEATURES.get((name, dep), set())),
                  "uses_default_features": (name, dep) not in NO_DEFAULTS,
                  "path": str(ROOT / "crates" / dep) if dep in POLICY else None,
-                 "source": "registry+https://github.com/rust-lang/crates.io-index" if dep == "cap-potentia" else None,
-                 "req": "^0.1.0" if dep == "cap-potentia" else None}
+                 "source": "registry+https://github.com/rust-lang/crates.io-index" if dep in ("mem-materia-platform", "mem-materia-backend-native") else None,
+                 "req": "^0.5.0" if dep in ("mem-materia-platform", "mem-materia-backend-native") else None}
                 for dep, cfg, opt in sorted(edges, key=repr)
             ],
             "features": {key: sorted(value)
