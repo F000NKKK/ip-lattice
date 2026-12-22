@@ -191,6 +191,33 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_matches_scalar_for_saturated_vectors_and_long_packets() {
+        let mut data = [0xff; 65568];
+        for pattern in [0, 1, 2, 3] {
+            for (index, byte) in data.iter_mut().enumerate() {
+                *byte = match pattern {
+                    0 => 0xff,
+                    1 => 0,
+                    2 => {
+                        if index % 2 == 0 { 0xff } else { 0 }
+                    }
+                    _ => {
+                        if index % 2 == 0 { 0 } else { 0xff }
+                    }
+                };
+            }
+            for offset in [0, 1, 15, 31, 63] {
+                for length in [127, 128, 129, 255, 256, 257, 4095, 4096, 4097, 65505] {
+                    let bytes = &data[offset..offset + length];
+                    for initial in [0, 1, 0xffff, u64::MAX - 1, u64::MAX] {
+                        assert_eq!(checksum(bytes, initial), checksum_scalar(bytes, initial));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn streaming_checksum_preserves_zero_and_mixed_byte_order() {
         let mut data = [0; 2051];
         for pattern in [0, 1, 2] {
