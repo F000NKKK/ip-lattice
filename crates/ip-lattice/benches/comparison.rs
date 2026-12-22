@@ -52,7 +52,36 @@ fn extension_comparison() {
     }
 }
 
+fn checksum_comparison() {
+    for words in [0usize, 1, 5, 10] {
+        let mut bytes = vec![0u8; 20 + words * 4];
+        bytes[0] = 0x45 + words as u8;
+        let length = bytes.len() as u16;
+        bytes[2..4].copy_from_slice(&length.to_be_bytes());
+        bytes[8] = 64;
+        bytes[9] = 17;
+        bytes[12..16].copy_from_slice(&[192, 0, 2, 1]);
+        bytes[16..20].copy_from_slice(&[192, 0, 2, 2]);
+        // Zero-filled options represent end-of-list followed by padding.
+        let expected = model::checksum::checksum(&bytes, 0);
+        let header = etherparse::Ipv4HeaderSlice::from_slice(&bytes).unwrap();
+        assert_eq!(header.to_header().calc_header_checksum(), expected);
+        measure("lattice ipv4 checksum", bytes.len(), || {
+            black_box(model::checksum::checksum(black_box(&bytes), 0));
+        });
+        measure("etherparse parse+checksum", bytes.len(), || {
+            let header = etherparse::Ipv4HeaderSlice::from_slice(black_box(&bytes)).unwrap();
+            black_box(header.to_header().calc_header_checksum());
+        });
+        let header = header.to_header();
+        measure("etherparse owned checksum", bytes.len(), || {
+            black_box(black_box(&header).calc_header_checksum());
+        });
+    }
+}
+
 fn main() {
+    checksum_comparison();
     extension_comparison();
     let v4 = model::Ipv4Address::new(192, 0, 2, 1);
     let v6 = model::Ipv6Address::new([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
