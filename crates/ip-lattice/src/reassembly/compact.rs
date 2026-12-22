@@ -218,7 +218,10 @@ mod tests {
                     assembly.insert(range, &[offset as u8; 8]).unwrap();
                     assert_eq!(assembly.complete().is_some(), index == 5);
                 }
-                for (offset, chunk) in assembly.complete().unwrap().chunks_exact(8).enumerate() {
+                let (chunks, remainder) = assembly.complete().unwrap().as_chunks::<8>();
+                assert!(remainder.is_empty());
+                assert_eq!(chunks.len(), 6);
+                for (offset, chunk) in chunks.iter().enumerate() {
                     assert_eq!(chunk, &[offset as u8; 8]);
                 }
                 return;
