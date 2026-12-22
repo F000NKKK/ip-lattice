@@ -440,8 +440,7 @@ impl<'a, const N: usize, A: PayloadAssembly<'a>> TimedAssembly<'a, N, A> {
         if key != self.key {
             return Err(TimedError::Identity);
         }
-        PayloadAssembly::insert(&mut self.assembly, range, payload)
-            .map_err(TimedError::Insert)?;
+        PayloadAssembly::insert(&mut self.assembly, range, payload).map_err(TimedError::Insert)?;
         self.raw_metadata_missing = true;
         Ok(())
     }
@@ -523,7 +522,8 @@ pub struct ReassemblyTable<'a, const S: usize, const N: usize, A = Assembly<'a, 
 }
 
 impl<'a, const S: usize, const N: usize, A: PayloadAssembly<'a>> Default
-    for ReassemblyTable<'a, S, N, A> {
+    for ReassemblyTable<'a, S, N, A>
+{
     fn default() -> Self {
         Self::new()
     }
@@ -539,7 +539,10 @@ impl<'a, const S: usize, const N: usize, A: PayloadAssembly<'a>> ReassemblyTable
     }
 
     /// Registers a datagram, returning it unchanged on duplicate or capacity failure.
-    pub fn register(&mut self, assembly: TimedAssembly<'a, N, A>) -> Result<(), TimedAssembly<'a, N, A>> {
+    pub fn register(
+        &mut self,
+        assembly: TimedAssembly<'a, N, A>,
+    ) -> Result<(), TimedAssembly<'a, N, A>> {
         if self
             .discarded
             .iter()
@@ -1417,7 +1420,11 @@ mod tests {
         let range = FragmentRange::new(0, 8, true, 16).unwrap();
         assert!(
             table
-                .register(BitmapTimedAssembly::with_assembly(key(1), 100, BitmapAssembly::new(&mut first)))
+                .register(BitmapTimedAssembly::with_assembly(
+                    key(1),
+                    100,
+                    BitmapAssembly::new(&mut first)
+                ))
                 .is_ok()
         );
         let entry = table.get_mut(key(1)).unwrap();
@@ -1426,7 +1433,11 @@ mod tests {
         assert!(table.take_discarded().is_some());
         assert!(
             table
-                .register(BitmapTimedAssembly::with_assembly(key(2), 200, BitmapAssembly::new(&mut second)))
+                .register(BitmapTimedAssembly::with_assembly(
+                    key(2),
+                    200,
+                    BitmapAssembly::new(&mut second)
+                ))
                 .is_ok()
         );
         let entry = table.get_mut(key(2)).unwrap();
@@ -1438,7 +1449,6 @@ mod tests {
         assert!(table.take_discarded().is_some());
         assert!(table.get_mut(key(2)).is_none());
     }
-
 
     #[test]
     fn bitmap_discarded_table_entry_can_be_reclaimed() {
@@ -1452,7 +1462,11 @@ mod tests {
         let mut table = BitmapReassemblyTable::<1>::new();
         assert!(
             table
-                .register(BitmapTimedAssembly::with_assembly(key, 100, BitmapAssembly::new(&mut buffer)))
+                .register(BitmapTimedAssembly::with_assembly(
+                    key,
+                    100,
+                    BitmapAssembly::new(&mut buffer)
+                ))
                 .is_ok()
         );
         assert!(table.take_discarded().is_none());
@@ -1477,7 +1491,6 @@ mod tests {
         assert!(table.register(retry).is_ok());
     }
 
-
     #[test]
     fn bitmap_table_preserves_buffers_on_rejection_and_expiry() {
         let source = super::super::model::Ipv4Address::new(192, 0, 2, 1);
@@ -1495,18 +1508,30 @@ mod tests {
         let mut table = BitmapReassemblyTable::<1>::new();
         assert!(
             table
-                .register(BitmapTimedAssembly::with_assembly(key(1), 10, BitmapAssembly::new(&mut first)))
+                .register(BitmapTimedAssembly::with_assembly(
+                    key(1),
+                    10,
+                    BitmapAssembly::new(&mut first)
+                ))
                 .is_ok()
         );
         let rejected = table
-            .register(BitmapTimedAssembly::with_assembly(key(1), 20, BitmapAssembly::new(&mut second)))
+            .register(BitmapTimedAssembly::with_assembly(
+                key(1),
+                20,
+                BitmapAssembly::new(&mut second),
+            ))
             .err()
             .unwrap();
         let rejected = table.register(rejected).err().unwrap();
         let second = rejected.into_buffer();
         assert_eq!(second.as_ptr(), second_ptr);
         let rejected = table
-            .register(BitmapTimedAssembly::with_assembly(key(2), 20, BitmapAssembly::new(second)))
+            .register(BitmapTimedAssembly::with_assembly(
+                key(2),
+                20,
+                BitmapAssembly::new(second),
+            ))
             .err()
             .unwrap();
         assert!(table.get_mut(key(2)).is_none());
@@ -1520,7 +1545,6 @@ mod tests {
             second_ptr
         );
     }
-
 
     #[test]
     fn bitmap_ipv4_finalization_preserves_storage_and_checksum() {
@@ -1545,7 +1569,8 @@ mod tests {
         let mut buffer = [0; 16];
         let ptr = buffer.as_ptr();
         let mut output = [99; 36];
-        let mut assembly = BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(&mut buffer));
+        let mut assembly =
+            BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(&mut buffer));
         assembly.insert_fragment(1, b).unwrap();
         assembly.insert_fragment(2, a).unwrap();
         let packet = assembly.finalize(2, &first, &mut output).unwrap();
@@ -1559,7 +1584,6 @@ mod tests {
         assert!(restored.verify_header_checksum());
         assert_eq!(&output[20..], &[99; 16]);
     }
-
 
     #[test]
     fn bitmap_finalization_borrows_assembled_payload_and_restores_ecn() {
@@ -1582,7 +1606,8 @@ mod tests {
         let mut buffer = [0; 16];
         let ptr = buffer.as_ptr();
         let mut header = [99; 48];
-        let mut assembly = BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(&mut buffer));
+        let mut assembly =
+            BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(&mut buffer));
         assembly.insert_fragment(1, b).unwrap();
         assert!(matches!(
             assembly.finalize(1, &first, &mut header),
@@ -1598,7 +1623,6 @@ mod tests {
         assert_eq!(packet.header[1] & 0x30, 0x30);
         assert_eq!(packet.header[6], 17);
     }
-
 
     #[test]
     fn bitmap_conflicting_ecn_discards_without_copying() {
@@ -1618,7 +1642,8 @@ mod tests {
         let first = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
         let last = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
         let mut buffer = [99; 16];
-        let mut assembly = BitmapTimedAssembly::with_assembly(first.key(), 100, BitmapAssembly::new(&mut buffer));
+        let mut assembly =
+            BitmapTimedAssembly::with_assembly(first.key(), 100, BitmapAssembly::new(&mut buffer));
         assembly.insert_fragment(1, first).unwrap();
         assert_eq!(
             assembly.insert_fragment(2, last),
@@ -1631,7 +1656,6 @@ mod tests {
         assert_eq!(&buffer[..8], &[42; 8]);
         assert_eq!(&buffer[8..], &[99; 8]);
     }
-
 
     #[test]
     fn bitmap_timed_assembly_rejects_foreign_and_expired_fragments() {
@@ -1650,7 +1674,8 @@ mod tests {
             identification: 2,
         };
         let mut buffer = [99; 16];
-        let mut assembly = BitmapTimedAssembly::with_assembly(key, 10, BitmapAssembly::new(&mut buffer));
+        let mut assembly =
+            BitmapTimedAssembly::with_assembly(key, 10, BitmapAssembly::new(&mut buffer));
         let first = FragmentRange::new(0, 8, true, 16).unwrap();
         let last = FragmentRange::new(1, 3, false, 16).unwrap();
         assert_eq!(
@@ -1667,7 +1692,6 @@ mod tests {
         );
         assert_eq!(assembly.into_buffer()[11..], [99; 5]);
     }
-
 
     #[test]
     fn validates_ranges_and_overlap() {
