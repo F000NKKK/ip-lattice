@@ -34,9 +34,10 @@ impl<'a, const N: usize> CompactAssembly<'a, N> {
         let start = range.start as u16;
         let end = range.end as u16;
         let more = fragment.more_fragments();
-        if self.final_len.is_some_and(|last| {
-            end > last || (more && end >= last) || (!more && end != last)
-        }) {
+        if self
+            .final_len
+            .is_some_and(|last| end > last || (more && end >= last) || (!more && end != last))
+        {
             self.discarded = true;
             return Err(InsertError::FinalLength);
         }
@@ -49,8 +50,7 @@ impl<'a, const N: usize> CompactAssembly<'a, N> {
         } else {
             self.runs[..self.used].partition_point(|run| run.0 < start)
         };
-        if (pos > 0 && self.runs[pos - 1].1 > start)
-            || (pos < self.used && self.runs[pos].0 < end)
+        if (pos > 0 && self.runs[pos - 1].1 > start) || (pos < self.used && self.runs[pos].0 < end)
         {
             self.discarded = true;
             return Err(InsertError::Overlap);
@@ -172,7 +172,10 @@ mod tests {
             assembly.insert(range, &[1; 8]).unwrap();
         }
         let overlap = FragmentRange::new(1, 16, false, 24).unwrap();
-        assert_eq!(assembly.insert(overlap, &[2; 16]), Err(InsertError::Overlap));
+        assert_eq!(
+            assembly.insert(overlap, &[2; 16]),
+            Err(InsertError::Overlap)
+        );
         assert!(assembly.is_discarded());
         assert!(assembly.complete().is_none());
         assert_eq!(&assembly.into_buffer()[16..], &[99; 8]);
