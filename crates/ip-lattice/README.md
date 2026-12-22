@@ -51,6 +51,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Choose the payload coverage representation according to the workload:
+
+| Assembly | Capacity and storage |
+| --- | --- |
+| `Assembly<N>` | Fixed array of fragment ranges |
+| `CompactAssembly<N>` | Fixed array of coalesced disjoint runs; adjacent fragments reuse a slot |
+| `BitmapAssembly` | Caller-provided bitmap storage |
+
+All three implement `PayloadAssembly`. The compact and bitmap variants also
+have dedicated timed assembly and reassembly table aliases. A capacity failure
+is not a successful insertion; callers must handle it explicitly.
+
 For decoded packets, use `DatagramFragment::from_packet` and
 `TimedAssembly::insert_fragment` to retain datagram identity, ECN and the
 first fragment's protocol. Retain the original offset-zero packet for
