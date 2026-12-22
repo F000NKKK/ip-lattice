@@ -1,4 +1,4 @@
-use ip_lattice::reassembly::{Assembly, FragmentRange};
+use ip_lattice::reassembly::{Assembly, BitmapAssembly, FragmentRange};
 use mem_materia::native::SlabPool;
 use std::alloc::Layout;
 use std::hint::black_box;
@@ -6,6 +6,16 @@ use std::time::Instant;
 
 fn assemble(buffer: &mut [u8], count: usize, source: &[u8; 1024]) {
     let mut assembly = Assembly::<32>::new(buffer);
+    for index in (0..count).rev() {
+        let range = FragmentRange::new((index * 128) as u16, 1024, index + 1 < count, count * 1024)
+            .unwrap();
+        assembly.insert(range, black_box(source)).unwrap();
+    }
+    black_box(assembly.complete().unwrap());
+}
+
+fn assemble_bitmap(buffer: &mut [u8], count: usize, source: &[u8; 1024]) {
+    let mut assembly = BitmapAssembly::new(buffer);
     for index in (0..count).rev() {
         let range = FragmentRange::new((index * 128) as u16, 1024, index + 1 < count, count * 1024)
             .unwrap();
@@ -130,7 +140,7 @@ fn ethernet_ipv4_reassembly() {
     }
 }
 
-fn parallel_reassembly() {
+fn parallel_reassembly(label: &str, assemble: impl Fn(&mut [u8], usize, &[u8; 1024]) + Sync) {
     use std::sync::Barrier;
     use std::thread;
 
@@ -146,12 +156,13 @@ fn parallel_reassembly() {
                 for _ in 0..workers {
                     let pool = &pool;
                     let ready = &ready;
+                    let assemble = &assemble;
                     handles.push(scope.spawn(move || {
                         let source = [42; 1024];
                         ready.wait();
                         for _ in 0..ITERATIONS {
                             let mut lease = loop {
-                                if let Some(lease) = pool.try_acquire() {
+                                if let Ok(lease) = pool.try_acquire() {
                                     break lease;
                                 }
                                 std::hint::spin_loop();
@@ -178,7 +189,7 @@ fn parallel_reassembly() {
         }
         let speedup = rate / baseline;
         println!(
-            "parallel slab {workers:2} threads {:.2} datagrams/s {:.2} GiB/s speedup {:.2} efficiency {:.2}%",
+            "parallel slab {label} {workers:2} threads {:.2} datagrams/s {:.2} GiB/s speedup {:.2} efficiency {:.2}%",
             packets / seconds,
             packets * 16384.0 / seconds / 1073741824.0,
             speedup,
@@ -187,7 +198,7 @@ fn parallel_reassembly() {
     }
 }
 
-fn parallel_stack_reassembly() {
+fn parallel_stack_reassembly(label: &str, assemble: impl Fn(&mut [u8], usize, &[u8; 1024]) + Sync) {
     use std::sync::Barrier;
     use std::thread;
 
@@ -201,6 +212,7 @@ fn parallel_stack_reassembly() {
                 let mut handles = Vec::with_capacity(workers);
                 for _ in 0..workers {
                     let ready = &ready;
+                    let assemble = &assemble;
                     handles.push(scope.spawn(move || {
                         let source = [42; 1024];
                         let mut buffer = [0; 32768];
@@ -228,7 +240,7 @@ fn parallel_stack_reassembly() {
         }
         let speedup = rate / baseline;
         println!(
-            "parallel stack {workers:2} threads {:.2} datagrams/s {:.2} GiB/s speedup {:.2} efficiency {:.2}%",
+            "parallel stack {label} {workers:2} threads {:.2} datagrams/s {:.2} GiB/s speedup {:.2} efficiency {:.2}%",
             packets / seconds,
             packets * 16384.0 / seconds / 1073741824.0,
             speedup,
@@ -238,8 +250,10 @@ fn parallel_stack_reassembly() {
 }
 
 fn main() {
-    parallel_stack_reassembly();
-    parallel_reassembly();
+    parallel_stack_reassembly("range", assemble);
+    parallel_stack_reassembly("bitmap", assemble_bitmap);
+    parallel_reassembly("range", assemble);
+    parallel_reassembly("bitmap", assemble_bitmap);
     ethernet_ipv4_reassembly();
     ethernet_reassembly();
     let source = [42; 1024];
