@@ -59,6 +59,23 @@ impl<'a, const N: usize> CompactAssembly<'a, N> {
             self.discarded = true;
             return Err(InsertError::FinalLength);
         }
+        // A single contiguous run is the common ordered receive case.
+        // Extend it directly after the same conflict checks as the general path.
+        if self.used == 1 {
+            let run = &mut self.runs[0];
+            if run.1 == start || run.0 == end {
+                if run.1 == start {
+                    run.1 = end;
+                } else {
+                    run.0 = start;
+                }
+                if !more {
+                    self.final_len = Some(end);
+                }
+                self.buffer[range].copy_from_slice(payload);
+                return Ok(());
+            }
+        }
         let left = pos > 0 && self.runs[pos - 1].1 == start;
         let right = pos < self.used && self.runs[pos].0 == end;
         match (left, right) {
