@@ -134,7 +134,7 @@ mod tests {
                 (0..count).rev().collect(),
                 (0..count).step_by(2).chain((1..count).step_by(2)).collect(),
             ] {
-                for run in [range_list, bitmap, smoltcp_ranges] {
+                for run in [range_list as fn(&mut [u8], &[u8], &[usize]), bitmap, smoltcp_ranges] {
                     let mut buffer = vec![0xa5; data.len() + 16];
                     run(&mut buffer, &data, &order);
                     assert_eq!(&buffer[..data.len()], data.as_slice());
@@ -164,32 +164,6 @@ mod tests {
         bits.insert(first, &[1; 16]).unwrap();
         assert!(bits.insert(overlap, &[2; 16]).is_err());
         assert!(bits.is_discarded());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn valid_fragment_orders_produce_identical_payloads() {
-        for count in [2, 4, 8, 16, 32] {
-            let data: Vec<u8> = (0..count * CHUNK)
-                .map(|i| (i * 37 + i / CHUNK) as u8)
-                .collect();
-            for order in [
-                (0..count).collect::<Vec<_>>(),
-                (0..count).rev().collect(),
-                (0..count).step_by(2).chain((1..count).step_by(2)).collect(),
-            ] {
-                for run in [range_list, bitmap, smoltcp_ranges] {
-                    let mut buffer = vec![0xa5; data.len() + 16];
-                    run(&mut buffer[..data.len()], &data, &order);
-                    assert_eq!(&buffer[..data.len()], data.as_slice());
-                    assert_eq!(&buffer[data.len()..], &[0xa5; 16]);
-                }
-            }
-        }
     }
 
     #[test]
