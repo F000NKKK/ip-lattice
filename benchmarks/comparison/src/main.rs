@@ -1,6 +1,6 @@
 //! Compares borrowed base-IP decoding on valid packets with and without trailing padding in memory.
-//! No options, extension headers, fragmentation, transport decoding or checksum
-//! verification are measured. IPv4 checksums are generated outside the timed loop.
+//! Base decoding excludes options, extensions, fragmentation and transport decoding.
+//! A separate IPv4 checksum benchmark includes options and verification.
 //! The adapters return the same fields and bound payloads to their declared lengths.
 //! This is not a malformed-input comparison: parser failure contracts differ.
 //!
@@ -238,7 +238,88 @@ fn check_padding<A: PartialEq + std::fmt::Debug>(
     }
 }
 
+fn checksum_corpus(header_len: usize, count: usize) -> Vec<Vec<u8>> {
+    let mut buffers = corpus(false, 64, count);
+    for bytes in &mut buffers {
+        bytes[0] = 0x40 | (header_len / 4) as u8;
+        bytes[20..header_len].fill(1); // NOP options.
+        bytes[10..12].fill(0);
+        let checksum = pnet_packet::ipv4::checksum(&Ipv4Packet::new(bytes).unwrap());
+        bytes[10..12].copy_from_slice(&checksum.to_be_bytes());
+    }
+    buffers
+}
+
+fn lattice_checksum(bytes: &[u8]) -> bool {
+    Ipv4PacketRef::parse(bytes).unwrap().verify_header_checksum()
+}
+
+fn ether_checksum(bytes: &[u8]) -> bool {
+    let header = Ipv4HeaderSlice::from_slice(bytes).unwrap();
+    let owned = header.to_header();
+    owned.calc_header_checksum() == owned.header_checksum
+}
+
+fn pnet_checksum(bytes: &[u8]) -> bool {
+    let packet = Ipv4Packet::new(bytes).unwrap();
+    pnet_packet::ipv4::checksum(&packet) == packet.get_checksum()
+}
+
+fn measure_checksum(
+    buffers: &[Vec<u8>],
+    iterations: u32,
+    verify: impl Fn(&[u8]) -> bool,
+) -> f64 {
+    for bytes in buffers.iter().cycle().take(100_000) {
+        black_box(verify(black_box(bytes)));
+    }
+    let start = Instant::now();
+    for bytes in buffers.iter().cycle().take(iterations as usize) {
+        black_box(verify(black_box(bytes)));
+    }
+    start.elapsed().as_secs_f64() * 1e9 / f64::from(iterations)
+}
+
+fn benchmark_checksums() {
+    println!("IPv4 parse + checksum verification, ns/packet");
+    println!("header bytes\tbuffers\tIP Lattice\tetherparse\tpnet_packet");
+    for header_len in [20, 40, 60] {
+        for count in [1, 4096] {
+            let buffers = checksum_corpus(header_len, count);
+            for bytes in &buffers {
+                assert!(lattice_checksum(bytes));
+                assert!(ether_checksum(bytes));
+                assert!(pnet_checksum(bytes));
+            }
+            let mut samples = [[0.0; 6]; 3];
+            for (round, order) in [
+                [0, 1, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+                [1, 0, 2],
+                [0, 2, 1],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                for library in order {
+                    samples[library][round] = match library {
+                        0 => measure_checksum(&buffers, 2_000_000, lattice_checksum),
+                        1 => measure_checksum(&buffers, 2_000_000, ether_checksum),
+                        2 => measure_checksum(&buffers, 2_000_000, pnet_checksum),
+                        _ => unreachable!(),
+                    };
+                }
+            }
+            let [lattice, ether, pnet] = samples.each_mut().map(summarize);
+            println!("{header_len}\t{count}\t{lattice}\t{ether}\t{pnet}");
+        }
+    }
+}
+
 fn main() {
+    benchmark_checksums();
     println!("Median [min–max], ns/packet; six order permutations");
     println!("IP\tbytes\tbuffers\tpadded\tIP Lattice\tetherparse\tpnet_packet");
     for v6 in [false, true] {
@@ -255,6 +336,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checksum_verifiers_agree_on_valid_and_corrupted_headers() {
+        for header_len in [20, 40, 60] {
+            for mut bytes in checksum_corpus(header_len, 16) {
+                for verify in [lattice_checksum, ether_checksum, pnet_checksum] {
+                    assert!(verify(&bytes));
+                }
+                bytes[8] ^= 1;
+                for verify in [lattice_checksum, ether_checksum, pnet_checksum] {
+                    assert!(!verify(&bytes));
+                }
+            }
+        }
+    }
 
     #[test]
     fn parsers_exclude_trailing_frame_padding() {
