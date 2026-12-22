@@ -25,11 +25,7 @@ impl<'a> BitmapAssembly<'a> {
     }
 
     /// Inserts a fragment, rejecting conflicts before modifying payload storage.
-    pub fn insert(
-        &mut self,
-        fragment: FragmentRange,
-        payload: &[u8],
-    ) -> Result<(), InsertError> {
+    pub fn insert(&mut self, fragment: FragmentRange, payload: &[u8]) -> Result<(), InsertError> {
         if self.discarded {
             return Err(InsertError::Discarded);
         }
