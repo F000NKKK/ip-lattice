@@ -14,18 +14,13 @@ fn portable(data: &[u8]) -> u16 {
     checksum_scalar(data, 0)
 }
 
-fn smoltcp(data: &[u8]) -> u16 {
-    !smoltcp::wire::checksum::data(data)
-}
-
 fn pnet(data: &[u8]) -> u16 {
     pnet_packet::util::checksum(data, data.len() / 2 + 1)
 }
 
-const KERNELS: [(&str, Kernel); 4] = [
+const KERNELS: [(&str, Kernel); 3] = [
     ("lattice", lattice),
     ("portable", portable),
-    ("smoltcp", smoltcp),
     ("pnet", pnet),
 ];
 
@@ -44,14 +39,9 @@ fn main() {
             let bytes = &data[offset..offset + length];
             verify(bytes);
             let iterations = (16_777_216 / length).clamp(256, 250_000);
-            let mut samples = [[0.0; 8]; 4];
-            for round in 0..8 {
-                for position in 0..4 {
-                    let index = if round < 4 {
-                        (position + round) % 4
-                    } else {
-                        (7 + round - position) % 4
-                    };
+            let mut samples = [[0.0; 6]; 3];
+            for (round, order) in [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0], [1, 0, 2], [0, 2, 1]].into_iter().enumerate() {
+                for index in order {
                     let (_, kernel) = KERNELS[index];
                     for _ in 0..1024 {
                         black_box(kernel(black_box(bytes)));
@@ -66,7 +56,7 @@ fn main() {
             }
             for ((name, _), timings) in KERNELS.iter().zip(&mut samples) {
                 timings.sort_by(f64::total_cmp);
-                let ns = (timings[3] + timings[4]) / 2.0;
+                let ns = (timings[2] + timings[3]) / 2.0;
                 println!("{length},{offset},{name},{ns:.3},{:.3}", length as f64 * 8.0 / ns);
             }
         }
