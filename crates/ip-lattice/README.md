@@ -57,11 +57,33 @@ Choose the payload coverage representation according to the workload:
 | --- | --- |
 | `Assembly<N>` | Fixed array of fragment ranges |
 | `CompactAssembly<N>` | Fixed array of coalesced disjoint runs; adjacent fragments reuse a slot |
-| `BitmapAssembly` | Caller-provided bitmap storage |
+| `BitmapAssembly` | Inline bitmap covering non-jumbo datagrams |
 
 All three implement `PayloadAssembly`. The compact and bitmap variants also
 have dedicated timed assembly and reassembly table aliases. A capacity failure
-is not a successful insertion; callers must handle it explicitly.
+leaves the assembly unchanged; callers must handle it explicitly. Compact
+capacity counts disjoint runs, not fragments: a contiguous datagram can be
+assembled with one slot even when fragments arrive in reverse order. A gap
+may require another slot. Compact supports payload lengths up to 65,535 bytes.
+
+```rust
+use ip_lattice::reassembly::{CompactAssembly, FragmentRange};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut storage = [0; 19];
+    let mut assembly = CompactAssembly::<1>::new(&mut storage);
+    assembly.insert(FragmentRange::new(2, 3, false, 19)?, b"end")?;
+    assembly.insert(FragmentRange::new(1, 8, true, 19)?, b"abcdefgh")?;
+    assembly.insert(FragmentRange::new(0, 8, true, 19)?, b"12345678")?;
+    assert_eq!(assembly.complete(), Some(&b"12345678abcdefghend"[..]));
+    Ok(())
+}
+```
+
+Use `CompactTimedAssembly<N>` and `CompactReassemblyTable<S, N>` for
+identity-aware compact reassembly, or `BitmapTimedAssembly` and
+`BitmapReassemblyTable<S>` for bitmap-backed reassembly. The caller owns the
+payload buffer in every case.
 
 For decoded packets, use `DatagramFragment::from_packet` and
 `TimedAssembly::insert_fragment` to retain datagram identity, ECN and the
