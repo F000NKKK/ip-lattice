@@ -104,3 +104,51 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_algorithms_reassemble_identical_payloads() {
+        for count in [2, 4, 8, 16, 32] {
+            let data: Vec<u8> = (0..count * CHUNK)
+                .map(|i| (i * 37 + i / CHUNK) as u8)
+                .collect();
+            for order in [
+                (0..count).collect::<Vec<_>>(),
+                (0..count).rev().collect(),
+                (0..count).step_by(2).chain((1..count).step_by(2)).collect(),
+            ] {
+                for run in [range_list, bitmap, smoltcp_ranges] {
+                    let mut buffer = vec![0xa5; data.len() + 16];
+                    run(&mut buffer, &data, &order);
+                    assert_eq!(&buffer[..data.len()], data.as_slice());
+                    assert_eq!(&buffer[data.len()..], &[0xa5; 16]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smoltcp_merges_overlaps_but_lattice_rejects_them() {
+        let mut reference = Assembler::new();
+        reference.add(0, 16).unwrap();
+        reference.add(8, 16).unwrap();
+        assert_eq!(reference.peek_front(), 24);
+
+        let first = FragmentRange::new(0, 16, true, 32).unwrap();
+        let overlap = FragmentRange::new(1, 16, true, 32).unwrap();
+        let mut storage = [0; 32];
+        let mut list = Assembly::<4>::new(&mut storage);
+        list.insert(first, &[1; 16]).unwrap();
+        assert!(list.insert(overlap, &[2; 16]).is_err());
+        assert!(list.is_discarded());
+
+        let mut storage = [0; 32];
+        let mut bits = BitmapAssembly::new(&mut storage);
+        bits.insert(first, &[1; 16]).unwrap();
+        assert!(bits.insert(overlap, &[2; 16]).is_err());
+        assert!(bits.is_discarded());
+    }
+}
