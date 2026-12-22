@@ -9,6 +9,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "cap-potentia-core"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cfc7ba6bf5d525ceca755cbb8d340625e65e155eaf47ca0f8da9c4ed510bccb"
+
+[[package]]
+name = "cap-potentia"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3e3e09e666b52a4cd595e7c58c149d2e35db801ce5e78af1538aab62ec5566d"
+dependencies = [
+ "cap-potentia-core",
+]
+
+[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -44,15 +59,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ip-lattice"
-version = "0.1.0"
-dependencies = [
- "ip-lattice-ipv4",
- "ip-lattice-ipv6",
- "ip-lattice-model",
-]
-
-[[package]]
 name = "ip-lattice-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -77,6 +83,19 @@ dependencies = [
 [[package]]
 name = "ip-lattice-model"
 version = "0.1.0"
+dependencies = [
+ "mem-materia-backend-native",
+ "mem-materia-platform",
+]
+
+[[package]]
+name = "ip-lattice"
+version = "0.1.0"
+dependencies = [
+ "ip-lattice-ipv4",
+ "ip-lattice-ipv6",
+ "ip-lattice-model",
+]
 
 [[package]]
 name = "jobserver"
@@ -102,6 +121,31 @@ checksum = "a9fd2f41a1cba099f79a0b6b6c35656cf7c03351a7bae8ff0f28f25270f929d2"
 dependencies = [
  "arbitrary",
  "cc",
+]
+
+[[package]]
+name = "mem-materia-backend-native"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "243fc599e8efc9817f0e7121d3ddb6566389f6bc098679fb2df757659f9e7732"
+dependencies = [
+ "mem-materia-core",
+ "mem-materia-platform",
+]
+
+[[package]]
+name = "mem-materia-core"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f53cf04abd35ba45be08f65f9a2e6895a53e4c7aa5ee5e909f344aa514e1922"
+
+[[package]]
+name = "mem-materia-platform"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89062a8cc67773babf700ef33e9f3dc911236d567c32f84d0efb4b57796dfa15"
+dependencies = [
+ "cap-potentia",
 ]
 
 [[package]]
