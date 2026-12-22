@@ -72,7 +72,21 @@ fn measure(data: &[u8], order: &[usize], run: impl Fn(&mut [u8], &[u8], &[usize]
     start.elapsed().as_secs_f64() * 1e9 / 50_000.0
 }
 
+fn report_metadata() {
+    use std::mem::size_of;
+
+    println!("Inline state bytes (excludes caller payload storage):");
+    println!("range-list N=32: {}", size_of::<Assembly<'static, 32>>());
+    println!("bitmap: {}", size_of::<BitmapAssembly<'static>>());
+    println!(
+        "smoltcp range tracker + final length: {}",
+        size_of::<(Assembler, Option<usize>)>()
+    );
+    println!("Lattice state includes a borrowed buffer descriptor; smoltcp tracker does not.");
+}
+
 fn main() {
+    report_metadata();
     println!("Valid fragment assembly, ns/datagram; median of six rounds");
     println!("fragments\torder\trange-list\tbitmap\tsmoltcp adapter");
     for count in [2, 4, 8, 16, 32] {
