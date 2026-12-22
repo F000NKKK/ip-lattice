@@ -32,6 +32,14 @@ fn main() {
             let packet = ipv4::Ipv4PacketRef::parse(black_box(&bytes)).unwrap();
             black_box((packet.ttl(), packet.payload().len()));
         });
+        measure("lattice ipv4 header", size, || {
+            let packet = ipv4::Ipv4PacketRef::parse(black_box(&bytes)).unwrap();
+            black_box((packet.ttl(), packet.protocol()));
+        });
+        measure("etherparse ipv4 header", size, || {
+            let packet = etherparse::Ipv4Slice::from_slice(black_box(&bytes)).unwrap();
+            black_box((packet.header().ttl(), packet.header().protocol()));
+        });
         measure("etherparse ipv4", size, || {
             let packet = etherparse::Ipv4Slice::from_slice(black_box(&bytes)).unwrap();
             black_box((packet.header().ttl(), packet.payload().payload.len()));
@@ -41,6 +49,14 @@ fn main() {
             let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
             let upper = packet.upper_layer().unwrap();
             black_box((packet.hop_limit(), upper.payload().len()));
+        });
+        measure("lattice ipv6 header", size, || {
+            let packet = ipv6::Ipv6PacketRef::parse(black_box(&bytes)).unwrap();
+            black_box((packet.hop_limit(), packet.payload().len()));
+        });
+        measure("etherparse ipv6 header", size, || {
+            let packet = etherparse::Ipv6Slice::from_slice(black_box(&bytes)).unwrap();
+            black_box((packet.header().hop_limit(), packet.payload().payload.len()));
         });
         measure("etherparse ipv6", size, || {
             let packet = etherparse::Ipv6Slice::from_slice(black_box(&bytes)).unwrap();
