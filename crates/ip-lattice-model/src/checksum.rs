@@ -375,8 +375,8 @@ mod tests {
                 }
                 for offset in [0, 1, 15, 31, 63] {
                     for length in [
-                        0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129,
-                        4095, 4096, 4097, 8191, 8192, 8193, 16383, 16384, 16385, 65535,
+                        0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 4095, 4096, 4097,
+                        8191, 8192, 8193, 16383, 16384, 16385, 65535,
                     ] {
                         let bytes = &data[offset..offset + length];
                         for initial in [0, 1, 0xffff, u64::MAX - 1, u64::MAX] {
@@ -414,7 +414,11 @@ mod tests {
         for (required, name, kernel) in [
             (Capability::SSE2, "sse2", x86::checksum_sse2 as Kernel),
             (Capability::AVX2, "avx2", x86::checksum_avx2 as Kernel),
-            (Capability::AVX512F, "avx512f", x86::checksum_avx512 as Kernel),
+            (
+                Capability::AVX512F,
+                "avx512f",
+                x86::checksum_avx512 as Kernel,
+            ),
         ] {
             if available.contains(required) {
                 kernels.push((name, kernel));
@@ -454,7 +458,10 @@ mod tests {
                 for ((name, _), timings) in kernels.iter().zip(&mut samples) {
                     timings.sort_by(f64::total_cmp);
                     let ns = timings[3];
-                    println!("{length},{offset},{name},{ns:.3},{:.3}", length as f64 * 8.0 / ns);
+                    println!(
+                        "{length},{offset},{name},{ns:.3},{:.3}",
+                        length as f64 * 8.0 / ns
+                    );
                 }
             }
         }
@@ -467,8 +474,7 @@ mod tests {
         use std::{hint::black_box, sync::Barrier, thread, time::Instant};
 
         type Kernel = fn(&[u8], u64) -> u16;
-        let kernels: [(&str, Kernel); 2] =
-            [("portable", checksum_scalar), ("dispatch", checksum)];
+        let kernels: [(&str, Kernel); 2] = [("portable", checksum_scalar), ("dispatch", checksum)];
         let available = thread::available_parallelism().map_or(1, |n| n.get());
         println!("available_workers={available}");
         println!("length,workers,kernel,gbps");
@@ -490,9 +496,8 @@ mod tests {
                             for worker in 0..workers {
                                 let (ready, start_gate, done) = (&ready, &start_gate, &done);
                                 scope.spawn(move || {
-                                    let data: Vec<u8> = (0..length)
-                                        .map(|i| (i * 37 + worker * 11) as u8)
-                                        .collect();
+                                    let data: Vec<u8> =
+                                        (0..length).map(|i| (i * 37 + worker * 11) as u8).collect();
                                     assert_eq!(kernel(&data, 0), checksum_scalar(&data, 0));
                                     for _ in 0..128 {
                                         black_box(kernel(black_box(&data), 0));
@@ -548,10 +553,18 @@ mod tests {
                     0 => 0xff,
                     1 => 0,
                     2 => {
-                        if index % 2 == 0 { 0xff } else { 0 }
+                        if index % 2 == 0 {
+                            0xff
+                        } else {
+                            0
+                        }
                     }
                     _ => {
-                        if index % 2 == 0 { 0 } else { 0xff }
+                        if index % 2 == 0 {
+                            0
+                        } else {
+                            0xff
+                        }
                     }
                 };
             }
