@@ -74,7 +74,47 @@ pub fn fold(mut acc: u64) -> u16 {
 /// the complement of the folded sum. Over data that already carries a
 /// correct checksum (and its pseudo-header in `initial`) it is zero.
 pub fn checksum(data: &[u8], initial: u64) -> u16 {
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    if data.len() >= 128 && std::is_x86_feature_detected!("avx2") {
+        return x86::checksum_avx2(data, initial);
+    }
     checksum_scalar(data, initial)
+}
+
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[allow(unsafe_code)]
+mod x86 {
+    use super::{fold, sum_words_ordered};
+    use core::arch::x86_64::*;
+
+    pub(super) fn checksum_avx2(data: &[u8], initial: u64) -> u16 {
+        // SAFETY: this private entry point is called only after AVX2 detection.
+        unsafe { calculate(data, initial) }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn calculate(data: &[u8], initial: u64) -> u16 {
+        let mut acc = u64::from(fold(initial).swap_bytes());
+        let (blocks, tail) = data.as_chunks::<32>();
+        let mask = _mm256_set1_epi32(0xffff);
+        // Each batch accumulates at most 512 unsigned 16-bit words per lane.
+        for batch in blocks.chunks(256) {
+            let mut lanes = _mm256_setzero_si256();
+            for block in batch {
+                // SAFETY: block contains exactly 32 readable bytes; loadu
+                // imposes no alignment requirement.
+                let value = unsafe { _mm256_loadu_si256(block.as_ptr().cast()) };
+                lanes = _mm256_add_epi32(lanes, _mm256_and_si256(value, mask));
+                lanes = _mm256_add_epi32(lanes, _mm256_srli_epi32::<16>(value));
+            }
+            let mut sums = [0u32; 8];
+            // SAFETY: sums provides exactly 32 writable bytes.
+            unsafe { _mm256_storeu_si256(sums.as_mut_ptr().cast(), lanes) };
+            acc += sums.into_iter().map(u64::from).sum::<u64>();
+            acc = u64::from(fold(acc));
+        }
+        !fold(sum_words_ordered::<true>(tail, acc)).swap_bytes()
+    }
 }
 
 /// Portable checksum reference, independent of runtime SIMD dispatch.
