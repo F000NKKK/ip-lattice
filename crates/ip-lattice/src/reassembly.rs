@@ -1483,7 +1483,8 @@ mod tests {
         let buffer = reclaimed.into_buffer();
         assert_eq!(buffer[..8], [1; 8]);
         assert!(table.get_mut(key).is_none());
-        let retry = CompactTimedAssembly::<32>::with_assembly(key, 200, CompactAssembly::new(buffer));
+        let retry =
+            CompactTimedAssembly::<32>::with_assembly(key, 200, CompactAssembly::new(buffer));
         let retry = table.register(retry).err().unwrap();
         table.purge_discarded(99);
         let retry = table.register(retry).err().unwrap();
@@ -1569,8 +1570,11 @@ mod tests {
         let mut buffer = [0; 16];
         let ptr = buffer.as_ptr();
         let mut output = [99; 36];
-        let mut assembly =
-            CompactTimedAssembly::<32>::with_assembly(a.key(), 100, CompactAssembly::new(&mut buffer));
+        let mut assembly = CompactTimedAssembly::<32>::with_assembly(
+            a.key(),
+            100,
+            CompactAssembly::new(&mut buffer),
+        );
         assembly.insert_fragment(1, b).unwrap();
         assembly.insert_fragment(2, a).unwrap();
         let packet = assembly.finalize(2, &first, &mut output).unwrap();
@@ -1606,8 +1610,11 @@ mod tests {
         let mut buffer = [0; 16];
         let ptr = buffer.as_ptr();
         let mut header = [99; 48];
-        let mut assembly =
-            CompactTimedAssembly::<32>::with_assembly(a.key(), 100, CompactAssembly::new(&mut buffer));
+        let mut assembly = CompactTimedAssembly::<32>::with_assembly(
+            a.key(),
+            100,
+            CompactAssembly::new(&mut buffer),
+        );
         assembly.insert_fragment(1, b).unwrap();
         assert!(matches!(
             assembly.finalize(1, &first, &mut header),
@@ -1642,8 +1649,11 @@ mod tests {
         let first = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
         let last = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
         let mut buffer = [99; 16];
-        let mut assembly =
-            CompactTimedAssembly::<32>::with_assembly(first.key(), 100, CompactAssembly::new(&mut buffer));
+        let mut assembly = CompactTimedAssembly::<32>::with_assembly(
+            first.key(),
+            100,
+            CompactAssembly::new(&mut buffer),
+        );
         assembly.insert_fragment(1, first).unwrap();
         assert_eq!(
             assembly.insert_fragment(2, last),
