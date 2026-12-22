@@ -1,4 +1,4 @@
-//! Compares borrowed base-IP decoding on valid, exact-length packets in memory.
+//! Compares borrowed base-IP decoding on valid packets with and without trailing padding in memory.
 //! No options, extension headers, fragmentation, transport decoding or checksum
 //! verification are measured. IPv4 checksums are generated outside the timed loop.
 //! The adapters return the same fields and bound payloads to their declared lengths.
@@ -142,6 +142,7 @@ fn measure<A>(
     start.elapsed().as_secs_f64() * 1e9 / f64::from(iterations)
 }
 
+#[cfg(test)]
 fn check_corpus<A: std::cmp::PartialEq + std::fmt::Debug>(
     buffers: &[Vec<u8>],
     header_len: usize,
@@ -169,12 +170,16 @@ fn summarize(samples: &mut [f64; 6]) -> String {
     )
 }
 
-fn benchmark(v6: bool, size: usize, count: usize, iterations: u32) {
-    let buffers = corpus(v6, size, count);
-    if v6 {
-        check_corpus(&buffers, 40, [lattice6, ether6, pnet6]);
+fn benchmark(v6: bool, size: usize, count: usize, iterations: u32, padded: bool) {
+    let buffers = if padded {
+        padded_corpus(v6, size, count)
     } else {
-        check_corpus(&buffers, 20, [lattice4, ether4, pnet4]);
+        corpus(v6, size, count)
+    };
+    if v6 {
+        check_padding(&buffers, size, 40, [lattice6, ether6, pnet6]);
+    } else {
+        check_padding(&buffers, size, 20, [lattice4, ether4, pnet4]);
     }
 
     // Every library runs twice in each position. The match is outside the timed loop
@@ -205,16 +210,43 @@ fn benchmark(v6: bool, size: usize, count: usize, iterations: u32) {
     }
     let [link, ether, pnet] = samples.each_mut().map(summarize);
     let version = if v6 { 6 } else { 4 };
-    println!("IPv{version}\t{size}\t{count}\t{link}\t{ether}\t{pnet}");
+    println!("IPv{version}\t{size}\t{count}\t{padded}\t{link}\t{ether}\t{pnet}");
+}
+
+fn padded_corpus(v6: bool, size: usize, count: usize) -> Vec<Vec<u8>> {
+    let mut buffers = corpus(v6, size, count);
+    for bytes in &mut buffers {
+        bytes.extend_from_slice(&[0xa5; 32]);
+    }
+    buffers
+}
+
+fn check_padding<A: PartialEq + std::fmt::Debug>(
+    buffers: &[Vec<u8>],
+    size: usize,
+    header_len: usize,
+    parsers: [Parser<A>; 3],
+) {
+    for bytes in buffers {
+        let expected = parsers[0](&bytes[..size]);
+        for parse in parsers {
+            let fields = parse(bytes);
+            assert_eq!(fields, expected);
+            assert_eq!(fields.3, &bytes[header_len..size]);
+            assert_eq!(fields.3.as_ptr(), bytes[header_len..].as_ptr());
+        }
+    }
 }
 
 fn main() {
     println!("Median [min–max], ns/packet; six order permutations");
-    println!("IP\tbytes\tbuffers\tIP Lattice\tetherparse\tpnet_packet");
+    println!("IP\tbytes\tbuffers\tpadded\tIP Lattice\tetherparse\tpnet_packet");
     for v6 in [false, true] {
         for size in [64, 1500, 9000] {
             for (count, iterations) in [(1, 2_000_000), (4096, 2_000_000)] {
-                benchmark(v6, size, count, iterations);
+                for padded in [false, true] {
+                    benchmark(v6, size, count, iterations, padded);
+                }
             }
         }
     }
@@ -223,6 +255,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parsers_exclude_trailing_frame_padding() {
+        for size in [64, 1500, 9000] {
+            check_padding(
+                &padded_corpus(false, size, 16),
+                size,
+                20,
+                [lattice4, ether4, pnet4],
+            );
+            check_padding(
+                &padded_corpus(true, size, 16),
+                size,
+                40,
+                [lattice6, ether6, pnet6],
+            );
+        }
+    }
 
     #[test]
     fn parsers_agree_on_exact_payload_and_borrow_storage() {
