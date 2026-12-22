@@ -1,5 +1,6 @@
 //! Canonical IP address, network and prefix types.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]
 
 mod address;
