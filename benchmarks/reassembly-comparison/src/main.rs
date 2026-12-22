@@ -42,8 +42,8 @@ fn bitmap(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
     black_box(assembly.complete().unwrap());
 }
 
-fn compact(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
-    let mut assembly = CompactAssembly::<32>::new(buffer);
+fn compact_with_capacity<const N: usize>(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
+    let mut assembly = CompactAssembly::<N>::new(buffer);
     for &index in order {
         let start = index * chunk;
         let end = start + chunk;
@@ -57,6 +57,42 @@ fn compact(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
         assembly.insert(range, &data[start..end]).unwrap();
     }
     black_box(assembly.complete().unwrap());
+}
+
+fn compact(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
+    compact_with_capacity::<32>(buffer, data, order, chunk);
+}
+
+fn benchmark_compact_capacity() {
+    println!("Compact capacity sweep: ns/datagram; median of eight rounds");
+    for chunk in [8, 1024] {
+        let count = 8;
+        let data: Vec<u8> = (0..count * chunk).map(|i| (i * 37 + i / chunk) as u8).collect();
+        for (label, order) in [
+            ("forward", (0..count).collect::<Vec<_>>()),
+            ("reverse", (0..count).rev().collect()),
+            ("interleaved", (0..count).step_by(2).chain((1..count).step_by(2)).collect()),
+        ] {
+            let mut samples = [[0.0; 8]; 4];
+            for round in 0..8 {
+                for step in 0..4 {
+                    let index = (round + step) % 4;
+                    samples[index][round] = match index {
+                        0 => measure(&data, &order, chunk, compact_with_capacity::<4>),
+                        1 => measure(&data, &order, chunk, compact_with_capacity::<8>),
+                        2 => measure(&data, &order, chunk, compact_with_capacity::<16>),
+                        3 => measure(&data, &order, chunk, compact_with_capacity::<32>),
+                        _ => unreachable!(),
+                    };
+                }
+            }
+            let medians = samples.map(|mut row| {
+                row.sort_by(f64::total_cmp);
+                (row[3] + row[4]) / 2.0
+            });
+            println!("chunk={chunk} order={label} N=4,8,16,32 ns={medians:.2?}");
+        }
+    }
 }
 
 fn smoltcp_ranges(buffer: &mut [u8], data: &[u8], order: &[usize], chunk: usize) {
@@ -186,6 +222,7 @@ fn benchmark_parallel() {
 
 fn main() {
     benchmark_parallel();
+    benchmark_compact_capacity();
     report_metadata();
     println!("Valid fragment assembly, ns/datagram; median of eight rounds");
     println!("chunk bytes\tfragments\torder\trange-list\tbitmap\tcompact\tsmoltcp adapter");
