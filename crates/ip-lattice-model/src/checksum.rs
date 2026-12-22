@@ -116,7 +116,10 @@ mod x86 {
     use core::arch::x86_64::*;
 
     pub(super) fn checksum_avx2(data: &[u8], initial: u64) -> u16 {
-        // SAFETY: this private entry point is called only after AVX2 detection.
+        if !super::hardware::features().contains(super::hardware::Capability::AVX2) {
+            return super::checksum_scalar(data, initial);
+        }
+        // SAFETY: the cached native CPU/OS snapshot confirms the required feature.
         unsafe { calculate(data, initial) }
     }
 
@@ -148,7 +151,10 @@ mod x86 {
     }
 
     pub(super) fn checksum_avx512(data: &[u8], initial: u64) -> u16 {
-        // SAFETY: private dispatch selects this kernel only with AVX512F.
+        if !super::hardware::features().contains(super::hardware::Capability::AVX512F) {
+            return super::checksum_scalar(data, initial);
+        }
+        // SAFETY: the cached native CPU/OS snapshot confirms the required feature.
         unsafe { calculate_avx512(data, initial) }
     }
 
@@ -206,7 +212,10 @@ mod arm {
     use core::arch::aarch64::*;
 
     pub(super) fn checksum_neon(data: &[u8], initial: u64) -> u16 {
-        // SAFETY: private dispatch requires the detected NEON capability.
+        if !super::hardware::features().contains(super::hardware::Capability::NEON) {
+            return super::checksum_scalar(data, initial);
+        }
+        // SAFETY: the cached native CPU/OS snapshot confirms the required feature.
         unsafe { calculate(data, initial) }
     }
 
