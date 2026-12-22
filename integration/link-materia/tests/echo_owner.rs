@@ -414,3 +414,159 @@ fn discarded_reassembly_releases_materia_slot_without_allocations() {
     assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
     assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
 }
+
+#[test]
+fn bitmap_reassembly_uses_original_materia_slot_without_allocations() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{BitmapAssembly, BitmapTimedAssembly, DatagramFragment};
+
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    let mut first = [0u8; 56];
+    first[0] = 0x60;
+    first[5] = 16;
+    first[6] = 44;
+    first[40] = 17;
+    first[43] = 1;
+    first[48..].fill(42);
+    let mut last = first;
+    last[43] = 8;
+    last[48..].fill(77);
+    let first = IpPacketRef::parse(&first).unwrap();
+    let last = IpPacketRef::parse(&last).unwrap();
+    let mut header = [0; 40];
+
+    COUNT.with(|count| count.set(Some(0)));
+    let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+    let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+    {
+        let mut assembly = BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(lease.as_mut()));
+        assembly.insert_fragment(1, b).unwrap();
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut header).unwrap();
+        assert_eq!(packet.payload.as_ptr(), base);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header[6], 17);
+    }
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    assert!(pool.try_acquire().is_err());
+    drop(lease);
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+}
+
+
+#[test]
+fn bitmap_ethernet_ipv4_fragments_reassemble_in_materia_slot() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{BitmapAssembly, BitmapTimedAssembly, DatagramFragment};
+
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    let mut first = [0u8; 42];
+    first[12..14].copy_from_slice(&[8, 0]);
+    first[14] = 0x45;
+    first[17] = 28;
+    first[20] = 0x20;
+    first[22] = 64;
+    first[23] = 17;
+    first[34..].fill(42);
+    let mut last = first;
+    last[20] = 0;
+    last[21] = 1;
+    last[34..].fill(77);
+    let mut header = [0; 36];
+
+    COUNT.with(|count| count.set(Some(0)));
+    let mut first = EthernetFrame::from_owner(first).ok().unwrap();
+    let mut last = EthernetFrame::from_owner(last).ok().unwrap();
+    let mut first_view = first.view_mut().unwrap();
+    let mut last_view = last.view_mut().unwrap();
+    let first_inner = first_view.encapsulated_mut_bounded(0).unwrap();
+    let last_inner = last_view.encapsulated_mut_bounded(0).unwrap();
+    assert_eq!(first_inner.ether_type(), EtherType::IPV4);
+    assert_eq!(last_inner.ether_type(), EtherType::IPV4);
+    let first_bytes = first_inner.into_payload();
+    let last_bytes = last_inner.into_payload();
+    let first = IpPacketRef::parse(&first_bytes).unwrap();
+    let last = IpPacketRef::parse(&last_bytes).unwrap();
+    let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+    let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+    {
+        let mut assembly = BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(lease.as_mut()));
+        assembly.insert_fragment(1, b).unwrap();
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut header).unwrap();
+        assert_eq!(packet.payload.as_ptr(), base);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header.len(), 20);
+        assert_eq!(packet.header[2..4], [0, 36]);
+    }
+    header[20..36].copy_from_slice(&lease.as_ref()[..16]);
+    assert!(
+        ipv4::Ipv4PacketRef::parse(&header)
+            .unwrap()
+            .verify_header_checksum()
+    );
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    drop(lease);
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+}
+
+
+#[test]
+fn bitmap_qinq_ipv6_fragments_reassemble_in_materia_slot() {
+    use ip_lattice::IpPacketRef;
+    use ip_lattice::reassembly::{BitmapAssembly, BitmapTimedAssembly, DatagramFragment};
+
+    let pool = SlabPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+    let mut lease = pool.try_acquire().unwrap();
+    let base = lease.as_ref().as_ptr();
+    let mut first = [0u8; 78];
+    first[12..22].copy_from_slice(&[0x88, 0xa8, 0, 17, 0x81, 0, 0, 42, 0x86, 0xdd]);
+    first[22] = 0x60;
+    first[27] = 16;
+    first[28] = 44;
+    first[62] = 17;
+    first[65] = 1;
+    first[70..].fill(42);
+    let mut last = first;
+    last[65] = 8;
+    last[70..].fill(77);
+    let mut header = [0; 40];
+
+    COUNT.with(|count| count.set(Some(0)));
+    let mut first = EthernetFrame::from_owner(first).ok().unwrap();
+    let mut last = EthernetFrame::from_owner(last).ok().unwrap();
+    let mut first_view = first.view_mut().unwrap();
+    let mut last_view = last.view_mut().unwrap();
+    let first_inner = first_view.encapsulated_mut_bounded(2).unwrap();
+    let last_inner = last_view.encapsulated_mut_bounded(2).unwrap();
+    assert_eq!(first_inner.ether_type(), EtherType::IPV6);
+    assert_eq!(last_inner.ether_type(), EtherType::IPV6);
+    let first_bytes = first_inner.into_payload();
+    let last_bytes = last_inner.into_payload();
+    let first = IpPacketRef::parse(&first_bytes).unwrap();
+    let last = IpPacketRef::parse(&last_bytes).unwrap();
+    let a = DatagramFragment::from_packet(&first, 64).unwrap().unwrap();
+    let b = DatagramFragment::from_packet(&last, 64).unwrap().unwrap();
+    {
+        let mut assembly = BitmapTimedAssembly::with_assembly(a.key(), 100, BitmapAssembly::new(lease.as_mut()));
+        assembly.insert_fragment(1, b).unwrap();
+        assembly.insert_fragment(2, a).unwrap();
+        let packet = assembly.finalize(2, &first, &mut header).unwrap();
+        assert_eq!(packet.payload.as_ptr(), base);
+        assert_eq!(&packet.payload[..8], &[42; 8]);
+        assert_eq!(&packet.payload[8..], &[77; 8]);
+        assert_eq!(packet.header.len(), 40);
+        assert_eq!(packet.header[4..6], [0, 16]);
+        assert_eq!(packet.header[6], 17);
+    }
+    assert_eq!(COUNT.with(|count| count.replace(None)), Some(0));
+    drop(lease);
+    assert_eq!(pool.try_acquire().unwrap().as_ref().as_ptr(), base);
+}
+
