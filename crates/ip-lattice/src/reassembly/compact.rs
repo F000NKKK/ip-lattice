@@ -258,7 +258,7 @@ mod tests {
             assembly.insert(range, &[offset as u8; 8]).unwrap();
         }
         let payload = assembly.complete().unwrap();
-        for (index, chunk) in payload.chunks_exact(8).enumerate() {
+        for (index, chunk) in payload.as_chunks::<8>().0.iter().enumerate() {
             assert_eq!(chunk, &[index as u8; 8]);
         }
     }
