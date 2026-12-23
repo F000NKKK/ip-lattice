@@ -89,6 +89,18 @@ fn pnet6(bytes: &[u8]) -> Fields<'_, Ipv6Addr> {
     )
 }
 
+fn smol4(bytes: &[u8]) -> Fields<'_, Ipv4Addr> {
+    let packet = smoltcp::wire::Ipv4Packet::new_checked(bytes).unwrap();
+    assert_eq!(packet.version(), 4);
+    (packet.src_addr(), packet.dst_addr(), packet.next_header().into(), packet.payload())
+}
+
+fn smol6(bytes: &[u8]) -> Fields<'_, Ipv6Addr> {
+    let packet = smoltcp::wire::Ipv6Packet::new_checked(bytes).unwrap();
+    assert_eq!(packet.version(), 6);
+    (packet.src_addr(), packet.dst_addr(), packet.next_header().into(), packet.payload())
+}
+
 fn corpus(v6: bool, len: usize, count: usize) -> Vec<Vec<u8>> {
     (0..count)
         .map(|index| {
@@ -146,7 +158,7 @@ fn measure<A>(
 fn check_corpus<A: std::cmp::PartialEq + std::fmt::Debug>(
     buffers: &[Vec<u8>],
     header_len: usize,
-    parsers: [Parser<A>; 3],
+    parsers: [Parser<A>; 4],
 ) {
     for bytes in buffers {
         let expected = parsers[0](bytes);
@@ -160,15 +172,20 @@ fn check_corpus<A: std::cmp::PartialEq + std::fmt::Debug>(
     }
 }
 
-fn summarize(samples: &mut [f64; 6]) -> String {
+fn summarize<const N: usize>(samples: &mut [f64; N]) -> String {
     samples.sort_by(f64::total_cmp);
     format!(
         "{:.2} [{:.2}–{:.2}]",
-        (samples[2] + samples[3]) / 2.0,
+        (samples[N / 2 - 1] + samples[N / 2]) / 2.0,
         samples[0],
-        samples[5]
+        samples[N - 1]
     )
 }
+
+const ORDERS: [[usize; 4]; 8] = [
+    [0, 1, 2, 3], [1, 2, 3, 0], [2, 3, 0, 1], [3, 0, 1, 2],
+    [3, 2, 1, 0], [0, 3, 2, 1], [1, 0, 3, 2], [2, 1, 0, 3],
+];
 
 fn benchmark(v6: bool, size: usize, count: usize, iterations: u32, padded: bool) {
     let buffers = if padded {
@@ -177,23 +194,15 @@ fn benchmark(v6: bool, size: usize, count: usize, iterations: u32, padded: bool)
         corpus(v6, size, count)
     };
     if v6 {
-        check_padding(&buffers, size, 40, [lattice6, ether6, pnet6]);
+        check_padding(&buffers, size, 40, [lattice6, ether6, pnet6, smol6]);
     } else {
-        check_padding(&buffers, size, 20, [lattice4, ether4, pnet4]);
+        check_padding(&buffers, size, 20, [lattice4, ether4, pnet4, smol4]);
     }
 
     // Every library runs twice in each position. The match is outside the timed loop
     // and each parser is monomorphized, not called through a function pointer.
-    let mut samples = [[0.0; 6]; 3];
-    for (round, order) in [
-        [0, 1, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-        [1, 0, 2],
-        [0, 2, 1],
-    ]
-    .into_iter()
+    let mut samples = [[0.0; 8]; 4];
+    for (round, order) in ORDERS.into_iter()
     .enumerate()
     {
         for library in order {
@@ -201,6 +210,8 @@ fn benchmark(v6: bool, size: usize, count: usize, iterations: u32, padded: bool)
                 (false, 0) => measure(&buffers, iterations, lattice4),
                 (false, 1) => measure(&buffers, iterations, ether4),
                 (false, 2) => measure(&buffers, iterations, pnet4),
+                (false, 3) => measure(&buffers, iterations, smol4),
+                (true, 3) => measure(&buffers, iterations, smol6),
                 (true, 0) => measure(&buffers, iterations, lattice6),
                 (true, 1) => measure(&buffers, iterations, ether6),
                 (true, 2) => measure(&buffers, iterations, pnet6),
@@ -208,9 +219,9 @@ fn benchmark(v6: bool, size: usize, count: usize, iterations: u32, padded: bool)
             };
         }
     }
-    let [link, ether, pnet] = samples.each_mut().map(summarize);
+    let [link, ether, pnet, smol] = samples.each_mut().map(summarize);
     let version = if v6 { 6 } else { 4 };
-    println!("IPv{version}\t{size}\t{count}\t{padded}\t{link}\t{ether}\t{pnet}");
+    println!("IPv{version}\t{size}\t{count}\t{padded}\t{link}\t{ether}\t{pnet}\t{smol}");
 }
 
 fn padded_corpus(v6: bool, size: usize, count: usize) -> Vec<Vec<u8>> {
@@ -225,7 +236,7 @@ fn check_padding<A: PartialEq + std::fmt::Debug>(
     buffers: &[Vec<u8>],
     size: usize,
     header_len: usize,
-    parsers: [Parser<A>; 3],
+    parsers: [Parser<A>; 4],
 ) {
     for bytes in buffers {
         let expected = parsers[0](&bytes[..size]);
@@ -403,8 +414,8 @@ fn benchmark_parallel() {
 fn main() {
     benchmark_parallel();
     benchmark_checksums();
-    println!("Median [min–max], ns/packet; six order permutations");
-    println!("IP\tbytes\tbuffers\tpadded\tIP Lattice\tetherparse\tpnet_packet");
+    println!("Median [min–max], ns/packet; eight balanced orders");
+    println!("IP\tbytes\tbuffers\tpadded\tIP Lattice\tetherparse\tpnet_packet\tsmoltcp");
     for v6 in [false, true] {
         for size in [64, 1500, 9000] {
             for (count, iterations) in [(1, 2_000_000), (4096, 2_000_000)] {
@@ -442,13 +453,13 @@ mod tests {
                 &padded_corpus(false, size, 16),
                 size,
                 20,
-                [lattice4, ether4, pnet4],
+                [lattice4, ether4, pnet4, smol4],
             );
             check_padding(
                 &padded_corpus(true, size, 16),
                 size,
                 40,
-                [lattice6, ether6, pnet6],
+                [lattice6, ether6, pnet6, smol6],
             );
         }
     }
@@ -456,8 +467,8 @@ mod tests {
     #[test]
     fn parsers_agree_on_exact_payload_and_borrow_storage() {
         for len in [64, 1500, 9000] {
-            check_corpus(&corpus(false, len, 16), 20, [lattice4, ether4, pnet4]);
-            check_corpus(&corpus(true, len, 16), 40, [lattice6, ether6, pnet6]);
+            check_corpus(&corpus(false, len, 16), 20, [lattice4, ether4, pnet4, smol4]);
+            check_corpus(&corpus(true, len, 16), 40, [lattice6, ether6, pnet6, smol6]);
         }
     }
 }
