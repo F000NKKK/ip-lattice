@@ -16,4 +16,4 @@ pnet_packet = "=0.35.0"
 
 ip-lattice-model = { path = "../../crates/ip-lattice-model" }
 
-smoltcp = { version = "=0.12.0", default-features = false, features = ["proto-ipv4", "medium-ip", "socket-raw"] }
+smoltcp = { version = "=0.12.0", default-features = false, features = ["proto-ipv4", "proto-ipv6", "medium-ip", "socket-raw"] }
