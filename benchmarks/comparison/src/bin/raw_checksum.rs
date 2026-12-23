@@ -35,7 +35,63 @@ fn verify(data: &[u8]) {
     }
 }
 
+fn verify_lattice(data: &[u8]) -> bool {
+    lattice(data) == 0
+}
+
+fn verify_smoltcp(data: &[u8]) -> bool {
+    smoltcp::wire::Icmpv4Packet::new_unchecked(data).verify_checksum()
+}
+
+fn compare_icmp() {
+    println!("icmp_bytes,offset,kernel,ns_per_packet,gbps");
+    let kernels: [(&str, fn(&[u8]) -> bool); 2] =
+        [("lattice", verify_lattice), ("smoltcp", verify_smoltcp)];
+    for length in [20, 40, 64, 127, 128, 256, 512, 1500, 9000, 65535] {
+        for offset in [0, 1, 31] {
+            let mut storage = vec![0u8; length + offset];
+            let bytes = &mut storage[offset..];
+            bytes[0] = 8; // ICMP Echo Request
+            for (i, byte) in bytes[4..].iter_mut().enumerate() {
+                *byte = (i * 37 + 11) as u8;
+            }
+            let sum = portable(bytes);
+            bytes[2..4].copy_from_slice(&sum.to_be_bytes());
+            for (_, kernel) in kernels {
+                assert!(kernel(bytes));
+            }
+            bytes[8] ^= 1;
+            for (_, kernel) in kernels {
+                assert!(!kernel(bytes));
+            }
+            bytes[8] ^= 1;
+            let iterations = (16_777_216 / length).clamp(256, 250_000);
+            let mut samples = [[0.0; 6]; 2];
+            for round in 0..6 {
+                for index in [round % 2, 1 - round % 2] {
+                    let (_, kernel) = kernels[index];
+                    for _ in 0..1024 {
+                        black_box(kernel(black_box(bytes)));
+                    }
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        black_box(kernel(black_box(bytes)));
+                    }
+                    samples[index][round] =
+                        start.elapsed().as_secs_f64() * 1e9 / iterations as f64;
+                }
+            }
+            for ((name, _), timings) in kernels.iter().zip(&mut samples) {
+                timings.sort_by(f64::total_cmp);
+                let ns = (timings[2] + timings[3]) / 2.0;
+                println!("{length},{offset},{name},{ns:.3},{:.3}", length as f64 * 8.0 / ns);
+            }
+        }
+    }
+}
+
 fn main() {
+    compare_icmp();
     println!("bytes,offset,kernel,ns_per_packet,gbps");
     let data: Vec<u8> = (0..65599).map(|i| (i * 37 + 11) as u8).collect();
     for length in [20, 40, 64, 127, 128, 512, 1500, 9000, 65535] {
