@@ -65,3 +65,30 @@ jobs:
             benchmarks/comparison/Cargo.lock
             benchmarks/reassembly-comparison/Cargo.lock
           if-no-files-found: warn
+
+  arm-checksum:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - name: Collect ARM checksum baseline
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            rustc -Vv
+            lscpu
+            cargo test --locked --release -p ip-lattice-model || exit $?
+            cargo test --locked --release -p ip-lattice-model benchmark_checksum_kernels -- --ignored --nocapture || exit $?
+            cargo test --locked --release -p ip-lattice-model benchmark_checksum_parallel -- --ignored --nocapture || exit $?
+            cargo test --locked --release -p ip-lattice-model benchmark_scatter_checksum -- --ignored --nocapture || exit $?
+          } 2>&1 | tee performance-arm.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ip-checksum-arm-${{ github.sha }}
+          path: performance-arm.txt
+          if-no-files-found: warn
