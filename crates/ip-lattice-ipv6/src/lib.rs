@@ -411,6 +411,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fixed_header_view_preserves_validation_and_storage() {
+        let mut bytes = [0u8; 56];
+        bytes[0] = 0x6a;
+        bytes[1] = 0xb1;
+        bytes[2] = 0x23;
+        bytes[3] = 0x45;
+        bytes[5] = 8;
+        bytes[6] = 17;
+        bytes[7] = 64;
+        bytes[8..24].fill(1);
+        bytes[24..40].fill(2);
+        for len in 0..48 {
+            assert_eq!(
+                Ipv6PacketRef::parse(&bytes[..len]).unwrap_err(),
+                PacketError::Truncated
+            );
+        }
+        let packet = Ipv6PacketRef::parse(&bytes).unwrap();
+        assert_eq!(packet.header().as_ptr(), bytes.as_ptr());
+        assert_eq!(packet.payload().as_ptr(), bytes[40..].as_ptr());
+        assert_eq!(packet.bytes().len(), 48);
+        assert_eq!(packet.traffic_class(), 0xab);
+        assert_eq!(packet.flow_label(), 0x12345);
+        assert_eq!(packet.hop_limit(), 64);
+        assert_eq!(packet.next_header(), 17);
+        assert_eq!(packet.source(), Ipv6Address::new([0x0101; 8]));
+        assert_eq!(packet.destination(), Ipv6Address::new([0x0202; 8]));
+
+        let mut packet = Ipv6PacketMut::parse(&mut bytes).unwrap();
+        packet.set_hop_limit(63);
+        assert_eq!(packet.view().hop_limit(), 63);
+        assert_eq!(packet.view().payload().len(), 8);
+    }
+
+    #[test]
     fn fragment_and_upper_layer_agree_on_extension_errors() {
         for (next, len, error) in [
             (60, 1, ExtensionError::Truncated),
