@@ -45,6 +45,7 @@ jobs:
             lscpu
             cargo test --release -p ip-lattice-model benchmark_checksum_kernels -- --ignored --nocapture || exit $?
             cargo test --release -p ip-lattice-model benchmark_checksum_parallel -- --ignored --nocapture || exit $?
+            cargo test --release -p ip-lattice-model benchmark_scatter_checksum -- --ignored --nocapture || exit $?
             cargo run --release --locked --manifest-path benchmarks/comparison/Cargo.toml --bin raw_checksum || exit $?
             cargo run --release --locked --manifest-path integration/link-ip/Cargo.toml --example throughput || exit $?
             cargo run --release --locked --manifest-path integration/link-ip/Cargo.toml --example verify_cost || exit $?
