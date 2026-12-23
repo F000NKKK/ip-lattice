@@ -64,7 +64,7 @@ Advertisement и запоминать Ethernet-адрес соседа по ож
 cargo add ip-lattice --git https://github.com/F000NKKK/ip-lattice.git
 ```
 
-Для релиза 0.2.0 используйте `cargo add ip-lattice@0.2.0`.
+Для релиза 0.3.0 используйте `cargo add ip-lattice@0.3.0`.
 
 Сохраните пример в `src/main.rs` и выполните `cargo run`:
 

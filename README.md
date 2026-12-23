@@ -63,7 +63,7 @@ Rust 1.100 or later (edition 2024). To try the development branch:
 cargo add ip-lattice --git https://github.com/F000NKKK/ip-lattice.git
 ```
 
-For the 0.2.0 release, use `cargo add ip-lattice@0.2.0` instead.
+For the 0.3.0 release, use `cargo add ip-lattice@0.3.0` instead.
 
 Put this example in `src/main.rs` and run `cargo run`:
 
