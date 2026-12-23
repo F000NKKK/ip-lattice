@@ -121,6 +121,7 @@ impl<'a> FragmentRef<'a> {
 #[derive(Debug)]
 pub struct Ipv6PacketRef<'a> {
     bytes: &'a [u8],
+    header: &'a [u8; HEADER_LEN],
 }
 
 impl<'a> Ipv6PacketRef<'a> {
@@ -128,20 +129,20 @@ impl<'a> Ipv6PacketRef<'a> {
     /// Trailing link padding is excluded; jumbograms are not supported.
     #[inline]
     pub fn parse(bytes: &'a [u8]) -> Result<Self, PacketError> {
-        if bytes.len() < HEADER_LEN {
-            return Err(PacketError::Truncated);
-        }
-        if bytes[0] >> 4 != 6 {
+        let (header, _) = bytes
+            .split_first_chunk::<HEADER_LEN>()
+            .ok_or(PacketError::Truncated)?;
+        if header[0] >> 4 != 6 {
             return Err(PacketError::Version);
         }
-        let length = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
-        if length == 0 && bytes[6] == 0 {
+        let length = usize::from(u16::from_be_bytes([header[4], header[5]]));
+        if length == 0 && header[6] == 0 {
             return Err(PacketError::UnsupportedJumbo);
         }
         let bytes = bytes
             .get(..HEADER_LEN + length)
             .ok_or(PacketError::Truncated)?;
-        Ok(Self { bytes })
+        Ok(Self { bytes, header })
     }
 
     /// Locates an ICMPv6 message after supported extension headers.
@@ -176,7 +177,7 @@ impl<'a> Ipv6PacketRef<'a> {
 
     /// Fixed IPv6 header.
     pub fn header(&self) -> &'a [u8] {
-        &self.bytes[..HEADER_LEN]
+        self.header
     }
 
     /// Payload, including any extension headers.
@@ -188,7 +189,7 @@ impl<'a> Ipv6PacketRef<'a> {
     /// Next-header number (not necessarily the transport protocol).
     #[inline]
     pub fn next_header(&self) -> u8 {
-        self.bytes[6]
+        self.header[6]
     }
 
     /// Locates the upper-layer header without allocating or copying.
@@ -269,7 +270,7 @@ impl<'a> Ipv6PacketRef<'a> {
 
     /// Eight-bit traffic class.
     pub fn traffic_class(&self) -> u8 {
-        (self.bytes[0] << 4) | (self.bytes[1] >> 4)
+        (self.header[0] << 4) | (self.header[1] >> 4)
     }
 
     /// Differentiated Services Code Point (six bits).
@@ -284,19 +285,19 @@ impl<'a> Ipv6PacketRef<'a> {
 
     /// Twenty-bit flow label.
     pub fn flow_label(&self) -> u32 {
-        u32::from_be_bytes([0, self.bytes[1] & 15, self.bytes[2], self.bytes[3]])
+        u32::from_be_bytes([0, self.header[1] & 15, self.header[2], self.header[3]])
     }
 
     /// Hop limit.
     pub fn hop_limit(&self) -> u8 {
-        self.bytes[7]
+        self.header[7]
     }
 
     /// Source address.
     #[inline]
     pub fn source(&self) -> Ipv6Address {
         std::net::Ipv6Addr::from(
-            <[u8; 16]>::try_from(&self.bytes[8..24]).expect("validated header"),
+            <[u8; 16]>::try_from(&self.header[8..24]).expect("validated header"),
         )
         .into()
     }
@@ -305,7 +306,7 @@ impl<'a> Ipv6PacketRef<'a> {
     #[inline]
     pub fn destination(&self) -> Ipv6Address {
         std::net::Ipv6Addr::from(
-            <[u8; 16]>::try_from(&self.bytes[24..40]).expect("validated header"),
+            <[u8; 16]>::try_from(&self.header[24..40]).expect("validated header"),
         )
         .into()
     }
@@ -360,7 +361,10 @@ impl<'a> Ipv6PacketMut<'a> {
 
     /// Borrows the validated base packet without reparsing.
     pub fn view(&self) -> Ipv6PacketRef<'_> {
-        Ipv6PacketRef { bytes: self.bytes }
+        Ipv6PacketRef {
+            bytes: self.bytes,
+            header: self.bytes.first_chunk::<HEADER_LEN>().expect("validated header"),
+        }
     }
 
     /// Borrows the base payload, including any extension headers.
