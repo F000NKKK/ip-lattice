@@ -15,17 +15,30 @@ concurrency:
 
 jobs:
   protocol:
+    name: Miri (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: model
+            args: -p ip-lattice-model --all-features --lib
+          - suite: ipv4
+            args: -p ip-lattice-ipv4 --all-features --lib
+          - suite: ipv6
+            args: -p ip-lattice-ipv6 --all-features --lib
+          - suite: facade
+            args: -p ip-lattice --all-features --lib
+          - suite: malformed
+            args: -p ip-lattice --test malformed
+          - suite: allocations
+            args: -p ip-lattice --test allocations
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
       - run: cargo miri setup
-      - name: Check protocol library unit tests
-        run: cargo miri test --locked --workspace --all-features --lib
-      - name: Check malformed packet regression under Miri
-        run: cargo miri test --locked -p ip-lattice --test malformed
-      - name: Check allocation and ownership contracts under Miri
-        run: cargo miri test --locked -p ip-lattice --test allocations
+      - name: Run Miri suite
+        run: cargo miri test --locked ${{ matrix.args }}
