@@ -641,6 +641,41 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual release-mode performance measurement"]
+    fn benchmark_scatter_checksum() {
+        use std::{hint::black_box, time::Instant};
+
+        let data: Vec<u8> = (0..9000).map(|i| (i * 37 + 11) as u8).collect();
+        println!("bytes,segment_bytes,segments,ns_per_packet,gbps");
+        for length in [64, 512, 1500, 9000] {
+            let bytes = &data[..length];
+            for chunk in [7, 32, 63, 128, 256, 512, 1500, 9000] {
+                let mut stream = Checksum::new(0);
+                stream.update_segments(bytes.chunks(chunk));
+                assert_eq!(stream.finish(), checksum_scalar(bytes, 0));
+                let iterations = (16_777_216 / length).clamp(256, 250_000);
+                let mut samples = [0.0; 5];
+                for sample in &mut samples {
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        let mut stream = Checksum::new(0);
+                        stream.update_segments(black_box(bytes).chunks(chunk));
+                        black_box(stream.finish());
+                    }
+                    *sample = start.elapsed().as_secs_f64() * 1e9 / iterations as f64;
+                }
+                samples.sort_by(f64::total_cmp);
+                let ns = samples[2];
+                println!(
+                    "{length},{chunk},{},{ns:.3},{:.3}",
+                    length.div_ceil(chunk),
+                    length as f64 * 8.0 / ns
+                );
+            }
+        }
+    }
+
+    #[test]
     fn streaming_checksum_matches_dispatch_boundaries() {
         let data: Vec<u8> = (0..1025).map(|i| (i * 37 + 11) as u8).collect();
         for initial in [0, u64::MAX - 1, u64::MAX] {
