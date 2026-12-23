@@ -288,8 +288,7 @@ impl Checksum {
         let even = bytes.len() & !1;
         if !cfg!(miri)
             && ((cfg!(target_arch = "x86_64") && even >= 256)
-                || (cfg!(all(target_arch = "aarch64", target_endian = "little"))
-                    && even >= 128))
+                || (cfg!(all(target_arch = "aarch64", target_endian = "little")) && even >= 128))
         {
             self.sum = u64::from(!checksum(&bytes[..even], self.sum));
         } else if even != 0 {
