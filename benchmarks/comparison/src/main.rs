@@ -276,6 +276,12 @@ fn pnet_checksum(bytes: &[u8]) -> bool {
     pnet_packet::ipv4::checksum(&packet) == packet.get_checksum()
 }
 
+fn smol_checksum(bytes: &[u8]) -> bool {
+    smoltcp::wire::Ipv4Packet::new_checked(bytes)
+        .unwrap()
+        .verify_checksum()
+}
+
 fn measure_checksum(
     buffers: &[Vec<u8>],
     iterations: u32,
@@ -293,7 +299,7 @@ fn measure_checksum(
 
 fn benchmark_checksums() {
     println!("IPv4 parse + checksum verification, ns/packet");
-    println!("header bytes\tbuffers\tIP Lattice\tetherparse\tpnet_packet");
+    println!("header bytes\tbuffers\tIP Lattice\tetherparse\tpnet_packet\tsmoltcp");
     for header_len in [20, 40, 60] {
         for count in [1, 4096] {
             let buffers = checksum_corpus(header_len, count);
@@ -301,17 +307,10 @@ fn benchmark_checksums() {
                 assert!(lattice_checksum(bytes));
                 assert!(ether_checksum(bytes));
                 assert!(pnet_checksum(bytes));
+                assert!(smol_checksum(bytes));
             }
-            let mut samples = [[0.0; 6]; 3];
-            for (round, order) in [
-                [0, 1, 2],
-                [1, 2, 0],
-                [2, 0, 1],
-                [2, 1, 0],
-                [1, 0, 2],
-                [0, 2, 1],
-            ]
-            .into_iter()
+            let mut samples = [[0.0; 8]; 4];
+            for (round, order) in ORDERS.into_iter()
             .enumerate()
             {
                 for library in order {
@@ -319,12 +318,13 @@ fn benchmark_checksums() {
                         0 => measure_checksum(&buffers, 2_000_000, lattice_checksum),
                         1 => measure_checksum(&buffers, 2_000_000, ether_checksum),
                         2 => measure_checksum(&buffers, 2_000_000, pnet_checksum),
+                        3 => measure_checksum(&buffers, 2_000_000, smol_checksum),
                         _ => unreachable!(),
                     };
                 }
             }
-            let [lattice, ether, pnet] = samples.each_mut().map(summarize);
-            println!("{header_len}\t{count}\t{lattice}\t{ether}\t{pnet}");
+            let [lattice, ether, pnet, smol] = samples.each_mut().map(summarize);
+            println!("{header_len}\t{count}\t{lattice}\t{ether}\t{pnet}\t{smol}");
         }
     }
 }
@@ -363,22 +363,14 @@ fn parallel_measure<A: Send>(
 
 fn benchmark_parallel() {
     println!("Parallel borrowed decoding, Mpacket/s; median [min–max]");
-    println!("IP\tbytes\tworkers\tIP Lattice\tetherparse\tpnet_packet");
+    println!("IP\tbytes\tworkers\tIP Lattice\tetherparse\tpnet_packet\tsmoltcp");
     for v6 in [false, true] {
         for size in [64, 1500, 9000] {
             let buffers = corpus(v6, size, 4096);
-            let mut baseline = [0.0; 3];
+            let mut baseline = [0.0; 4];
             for workers in [1, 2, 4, 8, 16] {
-                let mut samples = [[0.0; 6]; 3];
-                for (round, order) in [
-                    [0, 1, 2],
-                    [1, 2, 0],
-                    [2, 0, 1],
-                    [2, 1, 0],
-                    [1, 0, 2],
-                    [0, 2, 1],
-                ]
-                .into_iter()
+                let mut samples = [[0.0; 8]; 4];
+                for (round, order) in ORDERS.into_iter()
                 .enumerate()
                 {
                     for library in order {
@@ -389,19 +381,21 @@ fn benchmark_parallel() {
                             (true, 0) => parallel_measure(&buffers, workers, lattice6),
                             (true, 1) => parallel_measure(&buffers, workers, ether6),
                             (true, 2) => parallel_measure(&buffers, workers, pnet6),
+                            (false, 3) => parallel_measure(&buffers, workers, smol4),
+                            (true, 3) => parallel_measure(&buffers, workers, smol6),
                             _ => unreachable!(),
                         } / 1e6;
                     }
                 }
-                let [lattice, ether, pnet] = samples.each_mut().map(summarize);
-                let medians = samples.map(|row| (row[2] + row[3]) / 2.0);
+                let [lattice, ether, pnet, smol] = samples.each_mut().map(summarize);
+                let medians = samples.map(|row| (row[3] + row[4]) / 2.0);
                 if workers == 1 {
                     baseline = medians;
                 }
-                let speedup = std::array::from_fn::<_, 3, _>(|i| medians[i] / baseline[i]);
+                let speedup = std::array::from_fn::<_, 4, _>(|i| medians[i] / baseline[i]);
                 let efficiency = speedup.map(|value| 100.0 * value / workers as f64);
                 let version = if v6 { 6 } else { 4 };
-                println!("IPv{version}\t{size}\t{workers}\t{lattice}\t{ether}\t{pnet}");
+                println!("IPv{version}\t{size}\t{workers}\t{lattice}\t{ether}\t{pnet}\t{smol}");
                 println!(
                     "Scaling IPv{version} {size} B {workers} workers: speedup {:.2?}, efficiency % {:.2?}",
                     speedup, efficiency
@@ -435,11 +429,11 @@ mod tests {
     fn checksum_verifiers_agree_on_valid_and_corrupted_headers() {
         for header_len in [20, 40, 60] {
             for mut bytes in checksum_corpus(header_len, 16) {
-                for verify in [lattice_checksum, ether_checksum, pnet_checksum] {
+                for verify in [lattice_checksum, ether_checksum, pnet_checksum, smol_checksum] {
                     assert!(verify(&bytes));
                 }
                 bytes[8] ^= 1;
-                for verify in [lattice_checksum, ether_checksum, pnet_checksum] {
+                for verify in [lattice_checksum, ether_checksum, pnet_checksum, smol_checksum] {
                     assert!(!verify(&bytes));
                 }
             }
