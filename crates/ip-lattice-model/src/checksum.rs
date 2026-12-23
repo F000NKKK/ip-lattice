@@ -93,10 +93,9 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
         );
         return kernel(data, initial);
     }
-    #[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
-    if data.len() >= 128 && hardware::features().contains(hardware::Capability::NEON) {
-        return arm::checksum_neon(data, initial);
-    }
+    // The portable loop is auto-vectorized on AArch64 and outperforms
+    // the explicit NEON kernel on the measured ARM64 runner.
+    // Keep NEON available for differential tests and benchmarks.
     checksum_scalar(data, initial)
 }
 
@@ -206,7 +205,7 @@ mod x86 {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
+#[cfg(all(test, target_arch = "aarch64", target_endian = "little", not(miri)))]
 #[allow(unsafe_code)]
 mod arm {
     use super::{fold, sum_words_ordered};
