@@ -363,7 +363,10 @@ impl<'a> Ipv6PacketMut<'a> {
     pub fn view(&self) -> Ipv6PacketRef<'_> {
         Ipv6PacketRef {
             bytes: self.bytes,
-            header: self.bytes.first_chunk::<HEADER_LEN>().expect("validated header"),
+            header: self
+                .bytes
+                .first_chunk::<HEADER_LEN>()
+                .expect("validated header"),
         }
     }
 
