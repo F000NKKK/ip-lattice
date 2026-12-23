@@ -75,7 +75,7 @@ pub fn fold(mut acc: u64) -> u16 {
 /// correct checksum (and its pseudo-header in `initial`) it is zero.
 pub fn checksum(data: &[u8], initial: u64) -> u16 {
     #[cfg(all(target_arch = "x86_64", not(miri)))]
-    if data.len() >= 128 {
+    if data.len() >= 256 {
         use hardware::{Candidate, Capability, features, select};
         let kernel = select(
             features(),
@@ -88,7 +88,6 @@ pub fn checksum(data: &[u8], initial: u64) -> u16 {
                     Capability::AVX2,
                     x86::checksum_avx2 as fn(&[u8], u64) -> u16,
                 ),
-                Candidate::new(Capability::SSE2, x86::checksum_sse2),
             ],
             checksum_scalar,
         );
@@ -123,11 +122,13 @@ mod x86 {
         unsafe { calculate(data, initial) }
     }
 
+    #[cfg(test)]
     pub(super) fn checksum_sse2(data: &[u8], initial: u64) -> u16 {
         // SAFETY: SSE2 is guaranteed by the x86-64 target baseline.
         unsafe { calculate_sse2(data, initial) }
     }
 
+    #[cfg(test)]
     #[target_feature(enable = "sse2")]
     unsafe fn calculate_sse2(data: &[u8], initial: u64) -> u16 {
         let mut acc = u64::from(fold(initial).swap_bytes());
