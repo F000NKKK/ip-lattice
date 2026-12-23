@@ -286,7 +286,11 @@ impl Checksum {
             bytes = rest;
         }
         let even = bytes.len() & !1;
-        if cfg!(target_endian = "little") && even >= 128 {
+        if !cfg!(miri)
+            && ((cfg!(target_arch = "x86_64") && even >= 256)
+                || (cfg!(all(target_arch = "aarch64", target_endian = "little"))
+                    && even >= 128))
+        {
             self.sum = u64::from(!checksum(&bytes[..even], self.sum));
         } else if even != 0 {
             self.sum = sum_words(&bytes[..even], self.sum);
@@ -635,6 +639,24 @@ mod tests {
             stream.finish(),
             checksum(&[1, 2, 3, 4, 5, 6, 7, 8, 9], u64::MAX)
         );
+    }
+
+    #[test]
+    fn streaming_checksum_matches_dispatch_boundaries() {
+        let data: Vec<u8> = (0..1025).map(|i| (i * 37 + 11) as u8).collect();
+        for initial in [0, u64::MAX - 1, u64::MAX] {
+            for length in [127, 128, 129, 255, 256, 257, 511, 512, 513, 1025] {
+                let bytes = &data[..length];
+                for split in [0, 1, 63, 64, 127, 128, 255, 256, length] {
+                    if split > length {
+                        continue;
+                    }
+                    let mut stream = Checksum::new(initial);
+                    stream.update_segments([&bytes[..split], &[], &bytes[split..]]);
+                    assert_eq!(stream.finish(), checksum_scalar(bytes, initial));
+                }
+            }
+        }
     }
 
     #[test]
