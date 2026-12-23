@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- Runtime-dispatched Internet checksum kernels for SSE2, AVX2, AVX-512F and AArch64 NEON, with a portable fallback.
+- Differential checksum tests covering supported kernels, long inputs and unaligned buffers.
+- Checksum latency, parallel scaling and external comparison benchmarks.
+
+### Changed
+
+- Use canonical Mem Materia hardware capability contracts and runtime detection for checksum dispatch.
+- Guard SIMD entry points against unsupported CPU instructions.
+- Run Miri suites in independent parallel CI jobs.
+
+
 ## [0.2.0]
 
 ### Added
